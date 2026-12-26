@@ -314,6 +314,36 @@ declare namespace CoreAPI {
     requestId: string;
   };
 
+  type CourseInfo = {
+    enabled: boolean;
+    authorized: boolean;
+    people: CoursePerson[];
+    time: string;
+    roundId?: string;
+  };
+
+  type CourseInfoEnvelope = {
+    data: CourseInfo;
+    requestId: string;
+  };
+
+  type CoursePerson = {
+    code: string;
+    name: string;
+    id: string;
+    username: string;
+  };
+
+  type CourseState = {
+    roundId: string;
+    time: string;
+  };
+
+  type CourseStateEnvelope = {
+    data: CourseState;
+    requestId: string;
+  };
+
   type Csrf = {
     csrfToken: string;
     headerName: "X-CSRF-TOKEN";
@@ -382,6 +412,15 @@ declare namespace CoreAPI {
 
   type DepartmentPageEnvelope = {
     data: DepartmentPage;
+    requestId: string;
+  };
+
+  type DeviceCode = {
+    code: string;
+  };
+
+  type DeviceCodeEnvelope = {
+    data: DeviceCode;
     requestId: string;
   };
 
@@ -775,6 +814,10 @@ declare namespace CoreAPI {
     id: string;
   };
 
+  type postApiV1UsersIdRolePreviewParams = {
+    id: string;
+  };
+
   type putApiV1RolesIdPermissionsParams = {
     id: string;
   };
@@ -880,6 +923,12 @@ declare namespace CoreAPI {
     version: number;
   };
 
+  type RoleAssignment = {
+    userId: string;
+    expectedVersion: number;
+    scopes: RoleScope[];
+  };
+
   type RoleBinding = {
     id: string;
     roleId: string;
@@ -888,7 +937,7 @@ declare namespace CoreAPI {
 
   type RoleBindingCommand = {
     expectedVersion: number;
-    bindings: { roleId: string; scopes: RoleScope[] }[];
+    bindings: { roleId: string; scopes: RoleScope[]; roleVersion?: number }[];
   };
 
   type RoleBindingEnvelope = {
@@ -910,6 +959,8 @@ declare namespace CoreAPI {
   type RoleCreate = {
     code: string;
     name: string;
+    permissionCodes?: string[];
+    assignment?: RoleAssignment;
   };
 
   type RoleDisabled = {
@@ -928,6 +979,31 @@ declare namespace CoreAPI {
 
   type RolePermissionsCommand = {
     expectedVersion: number;
+    permissionCodes: string[];
+    expectedMemberCount?: number;
+  };
+
+  type RolePreview = {
+    enabled: boolean;
+    permissionCodes: string[];
+    rooms: RoleRoomCheck[];
+  };
+
+  type RolePreviewCommand = {
+    expectedVersion: number;
+    roomIds: string[];
+    bindings?: { roleId: string; scopes: RoleScope[]; roleVersion?: number }[];
+    permissionCodes?: string[];
+    scopes?: RoleScope[];
+  };
+
+  type RolePreviewEnvelope = {
+    data: RolePreview;
+    requestId: string;
+  };
+
+  type RoleRoomCheck = {
+    roomId: string;
     permissionCodes: string[];
   };
 
@@ -974,6 +1050,7 @@ declare namespace CoreAPI {
     enabled: boolean;
     version: number;
     permissionCodes: string[];
+    memberCount: number;
   };
 
   type RoleWithPermissionsEnvelope = {
@@ -1076,6 +1153,10 @@ declare namespace CoreAPI {
     requestId: string;
   };
 
+  type RoundRequest = {
+    roundId: string;
+  };
+
   type Seat = {
     id: string;
     roomId: string;
@@ -1145,6 +1226,11 @@ declare namespace CoreAPI {
     requestId: string;
   };
 
+  type SwitchRequest = {
+    code: string;
+    roundId: string;
+  };
+
   type SystemConfig = {
     version: number;
     items: ConfigItem[];
@@ -1153,6 +1239,12 @@ declare namespace CoreAPI {
   type SystemConfigEnvelope = {
     data: SystemConfig;
     requestId: string;
+  };
+
+  type TimeRequest = {
+    roundId: string;
+    from: string;
+    to: string;
   };
 
   type UsageStatistics = {

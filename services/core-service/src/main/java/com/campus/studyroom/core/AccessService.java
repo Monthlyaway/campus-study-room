@@ -2,6 +2,7 @@ package com.campus.studyroom.core;
 
 import com.campus.studyroom.api.ApiException;
 import com.campus.studyroom.core.persistence.*;
+import com.campus.studyroom.security.BusinessClock;
 import com.campus.studyroom.security.SessionPrincipal;
 import java.time.*;
 import java.util.*;
@@ -38,7 +39,7 @@ public class AccessService {
   }
 
   public boolean valid(SessionPrincipal p) {
-    if (p == null || !p.authenticatedAt().plus(Duration.ofHours(8)).isAfter(clock.instant()))
+    if (p == null || !p.authenticatedAt().plus(Duration.ofHours(8)).isAfter(BusinessClock.wall(clock)))
       return false;
     return accounts
         .findById(p.userId())
@@ -58,13 +59,25 @@ public class AccessService {
     if (!has(user, permission)) throw ApiException.forbidden();
   }
 
+  /** Only evaluate scopes taken from a binding granting this exact permission. */
+  static boolean matches(RoleScopeEntity scope, UUID room, UUID department, boolean shared) {
+    return switch (scope.scopeType) {
+      case "ALL" -> true;
+      case "ROOM" -> room != null && room.equals(scope.roomId);
+      case "DEPARTMENT" -> department != null && department.equals(scope.departmentId);
+      case "SHARED" -> shared;
+      default -> false;
+    };
+  }
+
   public boolean scope(UUID user, String permission, UUID room, UUID department) {
-    return bindings.grantsScope(
-        user, permission, room, department, room != null && department == null);
+    return bindings.grantedScopes(user, permission).stream()
+        .anyMatch(s -> matches(s, room, department, room != null && department == null));
   }
 
   public boolean createRoomScope(UUID user, UUID department) {
-    return bindings.grantsScope(user, "room:manage", null, department, department == null);
+    return bindings.grantedScopes(user, "room:manage").stream()
+        .anyMatch(s -> matches(s, null, department, department == null));
   }
 
   public boolean roomScope(UUID user, String permission, UUID room) {

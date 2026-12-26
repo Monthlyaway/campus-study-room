@@ -2,10 +2,26 @@
 /* eslint-disable */
 import { request } from "../../../api";
 
+/** 查看设备状态和本轮人员 GET /api/v1/auth/course */
+export async function getApiV1AuthCourse(options?: { [key: string]: any }) {
+  return request<CoreAPI.CourseInfo>("/api/v1/auth/course", {
+    method: "GET",
+    ...(options || {}),
+  });
+}
+
 /** Auth GET /api/v1/auth/csrf GET /api/v1/auth/csrf */
 export async function getApiV1AuthCsrf(options?: { [key: string]: any }) {
   return request<CoreAPI.Csrf>("/api/v1/auth/csrf", {
     method: "GET",
+    ...(options || {}),
+  });
+}
+
+/** 申请当前浏览器授权 POST /api/v1/auth/device */
+export async function postApiV1AuthDevice(options?: { [key: string]: any }) {
+  return request<CoreAPI.DeviceCode>("/api/v1/auth/device", {
+    method: "POST",
     ...(options || {}),
   });
 }
@@ -37,6 +53,51 @@ export async function postApiV1AuthLogout(options?: { [key: string]: any }) {
 export async function getApiV1AuthMe(options?: { [key: string]: any }) {
   return request<CoreAPI.CurrentUser>("/api/v1/auth/me", {
     method: "GET",
+    ...(options || {}),
+  });
+}
+
+/** 在指定轮次的基础上开始新一轮 POST /api/v1/auth/round */
+export async function postApiV1AuthRound(
+  body: CoreAPI.RoundRequest,
+  options?: { [key: string]: any }
+) {
+  return request<CoreAPI.CourseState>("/api/v1/auth/round", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    data: body,
+    ...(options || {}),
+  });
+}
+
+/** 切换至本轮启用的人员 POST /api/v1/auth/switch */
+export async function postApiV1AuthSwitch(
+  body: CoreAPI.SwitchRequest,
+  options?: { [key: string]: any }
+) {
+  return request<CoreAPI.CurrentUser>("/api/v1/auth/switch", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    data: body,
+    ...(options || {}),
+  });
+}
+
+/** 推进指定轮次的业务时间 POST /api/v1/auth/time */
+export async function postApiV1AuthTime(
+  body: CoreAPI.TimeRequest,
+  options?: { [key: string]: any }
+) {
+  return request<CoreAPI.CourseState>("/api/v1/auth/time", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    data: body,
     ...(options || {}),
   });
 }

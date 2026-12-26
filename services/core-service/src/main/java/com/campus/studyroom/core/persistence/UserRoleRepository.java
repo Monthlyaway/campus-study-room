@@ -30,16 +30,19 @@ public interface UserRoleRepository
   List<String> roleCodes(@Param("user") UUID user);
 
   @Query(
-      "select count(s)>0 from UserRoleEntity ur join RoleEntity r on r.id=ur.roleId join"
+      "select s from UserRoleEntity ur join RoleEntity r on r.id=ur.roleId join"
           + " RolePermissionEntity rp on rp.roleId=r.id join PermissionEntity p on"
           + " p.id=rp.permissionId join RoleScopeEntity s on s.userRoleId=ur.id where"
-          + " ur.userId=:user and r.enabled=true and p.code=:permission and (s.scopeType='ALL' or"
-          + " (s.scopeType='ROOM' and s.roomId=:room) or (s.scopeType='DEPARTMENT' and"
-          + " s.departmentId=:department) or (s.scopeType='SHARED' and :shared=true))")
-  boolean grantsScope(
-      @Param("user") UUID user,
-      @Param("permission") String permission,
-      @Param("room") UUID room,
-      @Param("department") UUID department,
-      @Param("shared") boolean shared);
+          + " ur.userId=:user and r.enabled=true and p.code=:permission")
+  List<RoleScopeEntity> grantedScopes(
+      @Param("user") UUID user, @Param("permission") String permission);
+
+  interface MemberCount {
+    UUID getRoleId();
+
+    long getMembers();
+  }
+
+  @Query("select ur.roleId as roleId, count(ur) as members from UserRoleEntity ur group by ur.roleId")
+  List<MemberCount> memberCounts();
 }

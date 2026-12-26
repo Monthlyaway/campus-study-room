@@ -118,7 +118,7 @@ public class MigrationRunner {
   static void reference(Connection c) throws SQLException {
     exec(
         c,
-        "insert into core.department(id,code,name) values(?,'SYSTEM','系统管理') on conflict(code) do"
+        "insert into core.department(id,code,name) values(?,'SYSTEM','系统管理') on conflict(round_id,code) do"
             + " nothing",
         id("department:SYSTEM"));
     Set<String> permissions = new TreeSet<>();
@@ -135,7 +135,7 @@ public class MigrationRunner {
       boolean present = exists(c, "select count(*) from core.role where code=?", r.getKey());
       exec(
           c,
-          "insert into core.role(id,code,name) values(?,?,?) on conflict(code) do nothing",
+          "insert into core.role(id,code,name) values(?,?,?) on conflict(round_id,code) do nothing",
           id("role:" + r.getKey()),
           r.getKey(),
           r.getKey());
@@ -203,18 +203,18 @@ public class MigrationRunner {
     for (String d : List.of("CS", "ART"))
       exec(
           c,
-          "insert into core.department(id,code,name) values(?,?,?) on conflict(code) do nothing",
+          "insert into core.department(id,code,name) values(?,?,?) on conflict(round_id,code) do nothing",
           id("department:" + d),
           d,
           d.equals("CS") ? "计算机学院" : "人文学院");
     exec(
         c,
-        "insert into core.campus(id,code,name) values(?,'MAIN','主校区') on conflict(code) do nothing",
+        "insert into core.campus(id,code,name) values(?,'MAIN','主校区') on conflict(round_id,code) do nothing",
         id("campus:MAIN"));
     exec(
         c,
         "insert into core.building(id,campus_id,code,name) values(?,?,'LIBRARY','知行楼') on"
-            + " conflict(code) do nothing",
+            + " conflict(round_id,code) do nothing",
         id("building:LIBRARY"),
         id("campus:MAIN"));
     for (String room : List.of("R101", "R201", "R301")) {
@@ -223,7 +223,7 @@ public class MigrationRunner {
       exec(
           c,
           "insert into core.room(id,building_id,code,name,department_id) values(?,?,?,?,?) on"
-              + " conflict(code) do nothing",
+              + " conflict(round_id,code) do nothing",
           rid,
           id("building:LIBRARY"),
           room,

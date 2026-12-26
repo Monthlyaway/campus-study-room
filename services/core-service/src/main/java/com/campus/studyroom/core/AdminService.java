@@ -491,11 +491,13 @@ public class AdminService {
             .replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_");
+    UUID target = needle.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        ? UUID.fromString(needle) : null;
     return page(
         accounts.findAll(
             (root, query, cb) ->
-                needle.isEmpty()
-                    ? cb.conjunction()
+                target != null ? cb.equal(root.get("id"), target)
+                    : needle.isEmpty() ? cb.conjunction()
                     : cb.or(
                         cb.like(cb.lower(root.get("username")), "%" + needle + "%", '\\'),
                         cb.like(cb.lower(root.get("displayName")), "%" + needle + "%", '\\')),
@@ -609,7 +611,9 @@ public class AdminService {
   @Transactional(readOnly = true)
   public Object roles(UUID u) {
     access.require(u, "role:manage");
-    var found = roles.findByEnabledTrue(PageRequest.of(0, 100, Sort.by("code")));
+    var found = roles.findByEnabledTrue(Pageable.unpaged(Sort.by("code")));
+    Map<UUID, Long> members = new HashMap<>();
+    userRoles.memberCounts().forEach(row -> members.put(row.getRoleId(), row.getMembers()));
     Map<UUID, List<String>> codesByRole = new HashMap<>();
     if (!found.isEmpty())
       permissions
@@ -623,6 +627,7 @@ public class AdminService {
         found,
         r -> {
           var m = AdminViews.role(r);
+          m.put("memberCount", members.getOrDefault(r.id, 0L));
           m.put("permissionCodes", codesByRole.getOrDefault(r.id, List.of()));
           return m;
         });
@@ -631,34 +636,71 @@ public class AdminService {
   @Transactional
   public Object createRole(UUID u, Map<String, Object> b) {
     access.require(u, "role:manage");
+    locks.membership();
     var r = new RoleEntity();
     r.id = UUID.randomUUID();
     r.code = DomainPolicy.text(b.get("code"), 64);
     r.name = DomainPolicy.text(b.get("name"), 100);
+    var codes = permissionIds(b.getOrDefault("permissionCodes", List.of()));
     r = roles.saveAndFlush(r);
-    events.audit(u, "ROLE_CREATED", "role", r.id, null, null, Map.of());
+    addPermissions(r.id, codes.values());
+    events.audit(u, "ROLE_CREATED", "role", r.id, null, null,
+        Map.of("name", r.name, "permissionCodes", codes.keySet()));
+    if (b.containsKey("assignment")) {
+      if (!(b.get("assignment") instanceof Map<?, ?> assignment) || codes.isEmpty())
+        throw new ApiException(422, "INVALID_ASSIGNMENT", "请选择权限、人员与授权范围");
+      UUID user = Store.id(assignment.get("userId"));
+      var a = accounts.lock(user).orElseThrow(ApiException::notFound);
+      version(a.version, assignment.get("expectedVersion"));
+      var grant = binding(a, r, assignment.get("scopes"));
+      requireAssignmentScopes(grant.scopes());
+      saveGrants(u, a, List.of(grant), true);
+    }
     return AdminViews.role(r);
+  }
+
+  private Map<String, UUID> permissionIds(Object codes) {
+    if (!(codes instanceof List<?> list))
+      throw new ApiException(422, "INVALID_PERMISSIONS", "请提供权限列表");
+    Map<String, UUID> result = new LinkedHashMap<>();
+    for (Object code : list) {
+      String key = Objects.toString(code);
+      var permission = permissions.findByCode(key)
+          .orElseThrow(() -> new ApiException(422, "UNKNOWN_PERMISSION", "只能分配已注册的权限"));
+      result.put(key, permission.id);
+    }
+    return result;
   }
 
   @Transactional
   public Object rolePermissions(UUID u, UUID id, Map<String, Object> b) {
     access.require(u, "role:manage");
     locks.membership();
-    var r = roles.lock(id).orElseThrow(ApiException::notFound);
+    var r = roles.lock(id).filter(x -> x.enabled).orElseThrow(ApiException::notFound);
     version(r.version, b.get("expectedVersion"));
-    if (!(b.get("permissionCodes") instanceof List<?> codes))
-      throw new ApiException(422, "INVALID_PERMISSIONS", "权限列表不能为空");
-    if (r.code.equals("SYSTEM_ADMIN") && !codes.containsAll(List.of("user:manage", "role:manage")))
+    var members = accounts.assignedToRole(id);
+    if (b.containsKey("expectedMemberCount"))
+      version(members.size(), b.get("expectedMemberCount"));
+    var codes = permissionIds(b.get("permissionCodes"));
+    if (r.code.equals("SYSTEM_ADMIN") && !codes.keySet().containsAll(List.of("user:manage", "role:manage")))
       throw ApiException.conflict("SYSTEM_ROLE_PROTECTED", "系统管理员必须保留账号和权限管理能力");
-    Set<UUID> ids = new LinkedHashSet<>();
-    for (Object code : codes)
-      ids.add(
-          permissions
-              .findByCode(Objects.toString(code))
-              .orElseThrow(() -> new ApiException(422, "UNKNOWN_PERMISSION", "只能分配已注册的权限"))
-              .id);
+    var previous = permissions.codesForRole(id);
     rolePermissions.deleteByRoleId(id);
     rolePermissions.flush();
+    addPermissions(id, codes.values());
+    locks.changedRelation(r);
+    for (var a : members) {
+      a.authVersion++;
+      a.updatedAt = clock.instant();
+    }
+    accounts.flush();
+    events.audit(u, "ROLE_PERMISSIONS_CHANGED", "role", id, null,
+        Map.of("permissionCodes", previous),
+        Map.of("permissionCodes", codes.keySet(), "memberCount", members.size()));
+    return AdminViews.role(r);
+  }
+
+  private void addPermissions(UUID id, Collection<UUID> ids) {
     for (UUID permission : ids) {
       var rp = new RolePermissionEntity();
       rp.roleId = id;
@@ -666,15 +708,6 @@ public class AdminService {
       rolePermissions.save(rp);
     }
     rolePermissions.flush();
-    locks.changedRelation(r);
-    for (var a : accounts.assignedToRole(id)) {
-      a.authVersion++;
-      a.updatedAt = clock.instant();
-    }
-    accounts.flush();
-    events.audit(
-        u, "ROLE_PERMISSIONS_CHANGED", "role", id, null, null, Map.of("permissionCodes", codes));
-    return AdminViews.role(r);
   }
 
   @Transactional
@@ -697,62 +730,139 @@ public class AdminService {
     locks.membership();
     var a = accounts.lock(id).orElseThrow(ApiException::notFound);
     version(a.version, b.get("expectedVersion"));
-    if (!(b.get("bindings") instanceof List<?> list))
+    return saveGrants(u, a, proposedBindings(a, b.get("bindings")), false);
+  }
+
+  private record Grant(UserRoleEntity binding, List<RoleScopeEntity> scopes) {}
+
+  private List<Grant> proposedBindings(AccountEntity a, Object value) {
+    if (!(value instanceof List<?> list))
       throw new ApiException(422, "INVALID_BINDINGS", "请提供角色绑定");
     Set<UUID> roleIds = new LinkedHashSet<>();
+    List<Grant> grants = new ArrayList<>();
     boolean keepsAdmin = false;
-    List<UserRoleEntity> newBindings = new ArrayList<>();
-    List<RoleScopeEntity> newScopes = new ArrayList<>();
     for (Object item : list) {
-      if (!(item instanceof Map<?, ?> bind) || !(bind.get("scopes") instanceof List<?> scopeList))
+      if (!(item instanceof Map<?, ?> bind))
         throw new ApiException(422, "INVALID_BINDINGS", "请提供角色与授权范围");
       UUID rid = Store.id(bind.get("roleId"));
       if (!roleIds.add(rid)) throw new ApiException(422, "DUPLICATE_ROLE", "角色不能重复");
       var r = roles.findById(rid).filter(x -> x.enabled).orElseThrow(ApiException::notFound);
-      if (r.code.equals("STUDENT") && a.schoolNo == null)
-        throw new ApiException(422, "SCHOOL_NUMBER_REQUIRED", "学生账号必须有学号");
+      if (bind.containsKey("roleVersion")) version(r.version, bind.get("roleVersion"));
       if (r.code.equals("SYSTEM_ADMIN")) keepsAdmin = true;
-      var ur = new UserRoleEntity();
-      ur.id = UUID.randomUUID();
-      ur.userId = id;
-      ur.roleId = rid;
-      newBindings.add(ur);
-      Set<String> seen = new HashSet<>();
-      for (Object scope : scopeList) {
-        if (!(scope instanceof Map<?, ?> s))
-          throw new ApiException(422, "INVALID_SCOPE", "授权范围不合法");
-        var rs = new RoleScopeEntity();
-        rs.id = UUID.randomUUID();
-        rs.userRoleId = ur.id;
-        rs.scopeType = Objects.toString(s.get("scopeType"));
-        rs.roomId = optionalId(s.get("roomId"));
-        rs.departmentId = optionalId(s.get("departmentId"));
-        boolean valid =
-            switch (rs.scopeType) {
-              case "ALL", "SELF", "SHARED" -> rs.roomId == null && rs.departmentId == null;
-              case "ROOM" -> rs.roomId != null && rs.departmentId == null;
-              case "DEPARTMENT" -> rs.departmentId != null && rs.roomId == null;
-              default -> false;
-            };
-        if (!valid || !seen.add(rs.scopeType + ":" + rs.roomId + ":" + rs.departmentId))
-          throw new ApiException(422, "INVALID_SCOPE", "授权范围不合法或重复");
-        if (rs.roomId != null && !rooms.existsById(rs.roomId)) throw ApiException.notFound();
-        if (rs.departmentId != null && !departments.existsById(rs.departmentId))
-          throw ApiException.notFound();
-        newScopes.add(rs);
-      }
+      grants.add(binding(a, r, bind.get("scopes")));
     }
-    if (!keepsAdmin) lastAdmin(id);
-    userRoles.deleteByUserId(id);
-    userRoles.flush();
-    userRoles.saveAllAndFlush(newBindings);
-    scopes.saveAllAndFlush(newScopes);
+    if (!keepsAdmin) lastAdmin(a.id);
+    return grants;
+  }
+
+  private Grant binding(AccountEntity a, RoleEntity r, Object value) {
+    if (r.code.equals("STUDENT") && a.schoolNo == null)
+      throw new ApiException(422, "SCHOOL_NUMBER_REQUIRED", "学生账号必须有学号");
+    var ur = new UserRoleEntity();
+    ur.id = UUID.randomUUID();
+    ur.userId = a.id;
+    ur.roleId = r.id;
+    return new Grant(ur, parseScopes(ur.id, value));
+  }
+
+  private static void requireAssignmentScopes(List<RoleScopeEntity> scopes) {
+    if (scopes.isEmpty()) throw new ApiException(422, "INVALID_SCOPE", "请选择授权范围");
+  }
+
+  private List<RoleScopeEntity> parseScopes(UUID bindingId, Object value) {
+    if (!(value instanceof List<?> scopeList))
+      throw new ApiException(422, "INVALID_BINDINGS", "请提供授权范围");
+    Set<String> seen = new HashSet<>();
+    List<RoleScopeEntity> result = new ArrayList<>();
+    for (Object scope : scopeList) {
+      if (!(scope instanceof Map<?, ?> s))
+        throw new ApiException(422, "INVALID_SCOPE", "授权范围不合法");
+      var rs = new RoleScopeEntity();
+      rs.id = UUID.randomUUID();
+      rs.userRoleId = bindingId;
+      rs.scopeType = Objects.toString(s.get("scopeType"));
+      rs.roomId = optionalId(s.get("roomId"));
+      rs.departmentId = optionalId(s.get("departmentId"));
+      boolean valid =
+          switch (rs.scopeType) {
+            case "ALL", "SELF", "SHARED" -> rs.roomId == null && rs.departmentId == null;
+            case "ROOM" -> rs.roomId != null && rs.departmentId == null;
+            case "DEPARTMENT" -> rs.departmentId != null && rs.roomId == null;
+            default -> false;
+          };
+      if (!valid || !seen.add(rs.scopeType + ":" + rs.roomId + ":" + rs.departmentId))
+        throw new ApiException(422, "INVALID_SCOPE", "授权范围不合法或重复");
+      if (rs.roomId != null && !rooms.existsById(rs.roomId)) throw ApiException.notFound();
+      if (rs.departmentId != null && !departments.existsById(rs.departmentId))
+        throw ApiException.notFound();
+      result.add(rs);
+    }
+    return result;
+  }
+
+  private Object saveGrants(UUID u, AccountEntity a, List<Grant> grants, boolean append) {
+    var before = bindings(a.id);
+    if (!append) {
+      userRoles.deleteByUserId(a.id);
+      userRoles.flush();
+    }
+    userRoles.saveAllAndFlush(grants.stream().map(Grant::binding).toList());
+    scopes.saveAllAndFlush(grants.stream().flatMap(g -> g.scopes().stream()).toList());
     a.authVersion++;
     a.updatedAt = clock.instant();
     accounts.flush();
-    events.audit(u, "USER_ROLE_BINDINGS_CHANGED", "user", id, null, null, Map.of("roles", roleIds));
-    return Map.of("id", id, "roleBindings", bindings(id), "version", a.version);
+    var after = bindings(a.id);
+    events.audit(u, "USER_ROLE_BINDINGS_CHANGED", "user", a.id, null,
+        Map.of("bindings", before), Map.of("bindings", after));
+    return Map.of("id", a.id, "roleBindings", after, "version", a.version);
   }
+
+  /** A read-only projection. Never save draft grants, touch authVersion or impersonate a user. */
+  @Transactional(readOnly = true)
+  public Object rolePreview(UUID u, UUID id, Map<String, Object> b) {
+    access.require(u, "role:manage");
+    access.require(u, "user:manage");
+    var a = accounts.findById(id).orElseThrow(ApiException::notFound);
+    version(a.version, b.get("expectedVersion"));
+    if (!(b.get("roomIds") instanceof List<?> requested) || requested.size() > 4)
+      throw new ApiException(422, "INVALID_ROOMS", "一次最多预览四间教室");
+    var grants = proposedBindings(a, b.containsKey("bindings") ? b.get("bindings") : bindings(id));
+    Map<String, List<RoleScopeEntity>> effective = new TreeMap<>();
+    Map<UUID, List<RoleScopeEntity>> byRole = new HashMap<>();
+    grants.forEach(g -> byRole.put(g.binding().roleId, g.scopes()));
+    if (!byRole.isEmpty())
+      permissions.codesForRoles(byRole.keySet()).forEach(row ->
+          effective.computeIfAbsent(row.getCode(), ignored -> new ArrayList<>())
+              .addAll(byRole.get(row.getRoleId())));
+    if (b.containsKey("permissionCodes") || b.containsKey("scopes")) {
+      if (b.containsKey("bindings"))
+        throw new ApiException(422, "INVALID_BINDINGS", "请分别预览新角色和人员授权");
+      var codes = permissionIds(b.get("permissionCodes"));
+      if (codes.isEmpty()) throw new ApiException(422, "INVALID_PERMISSIONS", "请至少选择一项权限");
+      var proposed = parseScopes(UUID.randomUUID(), b.get("scopes"));
+      requireAssignmentScopes(proposed);
+      codes.keySet().forEach(code ->
+          effective.computeIfAbsent(code, ignored -> new ArrayList<>()).addAll(proposed));
+    }
+    if (!a.enabled) effective.clear();
+    List<Map<String, Object>> checks = new ArrayList<>();
+    for (Object roomId : requested) {
+      var room = rooms.findById(Store.id(roomId)).orElseThrow(ApiException::notFound);
+      var scoped = effective.entrySet().stream().filter(entry -> entry.getValue().stream()
+          .anyMatch(scope -> AccessService.matches(scope, room.id, room.departmentId, room.departmentId == null)))
+          .map(Map.Entry::getKey).filter(ROOM_CHECKS::contains).toList();
+      checks.add(Map.of("roomId", room.id, "permissionCodes", scoped));
+    }
+    return Map.of("enabled", a.enabled, "permissionCodes", effective.keySet(), "rooms", checks);
+  }
+
+  // Approval by department depends on the applicant, not the room. Personal grants
+  // and lifecycle guards also need an actual business object and are not room checks.
+  static final Set<String> ROOM_CHECKS = Set.of(
+      "statistics:read", "reservation:read_scope", "violation:read_scope", "repair:assign",
+      "repair:read_scope", "repair:cancel_scope", "repair:accept_scope", "repair:retry_sync",
+      "room:manage", "room:display_code", "room_application:review_space",
+      "room_application:cancel_scope", "audit:read", "notification:manage");
 
   @Transactional(readOnly = true)
   public Object config(UUID u) {

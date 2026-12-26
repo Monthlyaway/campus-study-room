@@ -59,14 +59,10 @@ public class QueryService {
       throw new ApiException(422, "INVALID_DATE_RANGE", "统计范围最多31天");
     Instant start = from.atStartOfDay(DomainPolicy.ZONE).toInstant(),
         end = to.plusDays(1).atStartOfDay(DomainPolicy.ZONE).toInstant();
-    String scope =
-        "exists(select 1 from core.user_role ur join core.role role on role.id=ur.role_id and"
-            + " role.enabled join core.role_permission rp on rp.role_id=role.id join"
-            + " core.permission p on p.id=rp.permission_id join core.user_role_scope sc on"
-            + " sc.user_role_id=ur.id where ur.user_id=?4 and p.code='statistics:read' and"
-            + " (sc.scope_type='ALL' or (sc.scope_type='ROOM' and sc.room_id=r.room_id) or"
-            + " (sc.scope_type='DEPARTMENT' and sc.department_id=room.department_id) or"
-            + " (sc.scope_type='SHARED' and room.department_id is null)))";
+    UUID roomId = AdminService.optionalId(q.get("roomId"));
+    if (roomId != null && !access.roomScope(u, "statistics:read", roomId))
+      throw ApiException.forbidden();
+    String scope = ReadQueries.scope("statistics:read", "?4", "r.room_id", "room.department_id");
     String sql =
         "select count(*) filter(where r.start_at>=?1 and r.start_at<?2) reservation_count, count(*)"
             + " filter(where r.start_at>=?1 and r.start_at<?2 and r.status='CANCELLED')"
@@ -84,8 +80,8 @@ public class QueryService {
             + " r.end_at>?1 and "
             + scope;
     List<Object> p = new ArrayList<>(List.of(start, end, clock.instant(), u));
-    if (q.containsKey("roomId")) {
-      p.add(Store.id(q.get("roomId")));
+    if (roomId != null) {
+      p.add(roomId);
       sql += " and r.room_id=?" + p.size();
     }
     if (q.containsKey("departmentId")) {

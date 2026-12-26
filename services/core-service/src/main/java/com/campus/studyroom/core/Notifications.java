@@ -202,7 +202,7 @@ public class Notifications {
     for (var n : due) {
       n.status = "LEASED";
       n.leaseOwner = UUID.randomUUID().toString();
-      n.leaseUntil = clock.instant().plusSeconds(120);
+      n.leaseUntil = com.campus.studyroom.security.BusinessClock.wall(clock).plusSeconds(120);
       var row = new LinkedHashMap<String, Object>();
       row.put("id", n.id);
       row.put("leaseOwner", n.leaseOwner);

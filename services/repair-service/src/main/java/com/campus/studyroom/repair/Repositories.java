@@ -25,7 +25,7 @@ interface RepairRatingRepository extends JpaRepository<RepairRating, UUID> {
     List<RepairRating> findByOrderIdIn(java.util.Collection<UUID> orderIds);
 }
 interface OutboxRepository extends JpaRepository<OutboxCommand, UUID> {
-    @Query("select c.commandId from OutboxCommand c where (c.status='PENDING' and c.nextAttemptAt<=:now) or (c.status='LEASED' and c.leaseUntil<=:now) order by c.nextAttemptAt")
+    @Query("select c.commandId from OutboxCommand c where (c.status='PENDING' and c.nextAttemptAt<=:now) or (c.status='LEASED' and c.leaseUntil<=instant) order by c.nextAttemptAt")
     List<UUID> due(@Param("now") Instant now, Pageable pageable);
     @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select c from OutboxCommand c where c.commandId=:id")
     Optional<OutboxCommand> lock(@Param("id") UUID id);

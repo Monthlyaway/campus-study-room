@@ -1,5 +1,6 @@
 package com.campus.studyroom.repair;
 
+import com.campus.studyroom.security.CourseDeviceCookie;
 import com.campus.studyroom.security.SessionPrincipal;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
@@ -83,8 +84,17 @@ class RepairSecurity {
                     && auth != null
                     && auth.getPrincipal() instanceof SessionPrincipal p) {
                   try {
-                    if (!clock.instant().isBefore(p.authenticatedAt().plus(Duration.ofHours(8))))
+                    if (!com.campus.studyroom.security.BusinessClock.wall(clock).isBefore(p.authenticatedAt().plus(Duration.ofHours(8))))
                       throw new RepairException(401, "UNAUTHENTICATED", "会话已过期");
+                    if (clock instanceof com.campus.studyroom.security.BusinessClock business && business.inRound()) {
+                      var session = req.getSession(false);
+                      if (session == null || !CourseDeviceCookie.bound(req) ||
+                          !(session.getAttribute("courseDeviceId") instanceof String device) ||
+                          !(session.getAttribute("courseRoundId") instanceof String round) ||
+                          !Boolean.TRUE.equals(core.request("POST", "/internal/v1/course/check", Map.of(
+                             "roundId",round,"deviceId",device,"time",clock.instant().toString()), requestId).get("allowed")))
+                        throw new RepairException(401,"UNAUTHENTICATED","请重新授权设备并登录");
+                    }
                     core.validateSession(p, requestId);
                   } catch (RepairException ex) {
                     if (ex.status == 401) {

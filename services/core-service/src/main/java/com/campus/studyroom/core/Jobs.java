@@ -45,7 +45,7 @@ public class Jobs {
   @Scheduled(fixedDelay = 30000, initialDelay = 3000)
   public void deadlines() {
     active.incrementAndGet();
-    try {
+    try (var held = com.campus.studyroom.security.BusinessClock.hold(tasks.clock)) {
       if (paused()) return;
       for (UUID id : tasks.due()) {
         if (paused()) break;
@@ -65,7 +65,7 @@ public class Jobs {
   @Scheduled(fixedDelay = 30000, initialDelay = 5000)
   public void sendMail() {
     active.incrementAndGet();
-    try {
+    try (var held = com.campus.studyroom.security.BusinessClock.hold(tasks.clock)) {
       if (paused()) return;
       for (var n : notifications.claim()) {
         if (paused()) break;
