@@ -1,23 +1,11 @@
 import { useState } from "react";
-import {
-  Alert,
-  Button,
-  Descriptions,
-  Drawer,
-  Pagination,
-  Space,
-  Table,
-  Tabs,
-  Timeline,
-  Tag,
-  Select,
-} from "antd";
+import { Alert, Button, Descriptions, Drawer, Pagination, Space, Tabs, Select } from "antd";
 import { PlusOutlined, ReloadOutlined, TeamOutlined } from "@ant-design/icons";
 import { can, canAny } from "../access";
 import { useSession } from "../services/session";
 import { items, query } from "../services/api";
 import {
-  PageHeading,
+  shanghai,
   useData,
   useAction,
   LoadingBlock,
@@ -29,6 +17,15 @@ import {
   Identifier,
 } from "../components/business/common";
 import { TimeFilter } from "./Seats";
+import { useCourse } from "../course";
+import { history } from "umi";
+import {
+  WorkflowCard,
+  WorkflowHeading,
+  WorkflowSteps,
+  WorkflowSwitch,
+  setWorkflowLocation,
+} from "./WorkflowParts";
 import type { RecordData, Page, Room } from "../services/types";
 const approvalStage = (record: RecordData) =>
   record.status === "PENDING"
@@ -36,32 +33,140 @@ const approvalStage = (record: RecordData) =>
       ? "等待教室审批"
       : "等待院系审批"
     : "审批已结束";
-function applicationNextStep(record: RecordData) {
-  if (record.status === "PENDING")
-    return `${approvalStage(record)}，教室尚未保留。请在 ${dateTime(
-      record.expiresAt
-    )} 前完成审批。`;
-  if (record.status === "APPROVED")
-    return "两级审批已通过，该时段的整间教室已保留。请按批准的时段使用教室。";
-  if (record.status === "REJECTED")
-    return "申请未通过，请查看下方驳回理由。需要调整时，重新提交一份申请。";
-  if (record.status === "EXPIRED")
-    return "未在截止前完成审批，本次未保留教室。请重新选择时段申请。";
-  if (record.cancelReason === "MAINTENANCE")
-    return "教室维修导致申请取消，本次时段不再保留。请重新选择其他教室。";
-  if (record.status === "CANCELLED")
-    return "申请已取消，本次时段不再保留。需要使用时请重新申请。";
-  if (record.status === "COMPLETED")
-    return "本次教室使用已结束，审批过程仍可在下方查看。";
-  return "";
+function ApplicationProgress({ record }: { record: RecordData }) {
+  const course = useCourse();
+  const applicant = course.people.find((p) => p.id === record.applicantId);
+  const steps = (record.steps || []).map((step: any) => {
+    const decision = (record.actions || []).find((a: any) => a.stepNo === step.stepNo);
+    const pending = record.status === "PENDING" && step.status === "PENDING";
+    const state =
+      step.status === "APPROVED"
+        ? "complete"
+        : step.status === "REJECTED"
+        ? "stopped"
+        : pending
+        ? "current"
+        : "waiting";
+    const label = step.stepNo === 1 ? "院系初审" : "教室复审";
+    const result = decision
+      ? decision.decision === "APPROVE"
+        ? "已通过"
+        : "已驳回"
+      : pending
+      ? "等待处理"
+      : record.status === "PENDING"
+      ? "待初审通过"
+      : "未进行";
+    return {
+      title: label + " · " + result,
+      state,
+      detail: decision && (
+        <>
+          <p>
+            {decision.actorName || "审批人"} · {dateTime(decision.occurredAt)}
+          </p>
+          {decision.comment && <p className="wf-comment">{decision.comment}</p>}
+        </>
+      ),
+    };
+  });
+  return (
+    <WorkflowSteps
+      label="审批进度"
+      steps={[
+        {
+          title: "提交申请",
+          state: "complete",
+          detail: (
+            <p>
+              {applicant && course.active ? applicant.name + " · " : ""}
+              {dateTime(record.createdAt)}
+            </p>
+          ),
+        },
+        ...steps,
+      ]}
+    />
+  );
+}
+
+function ApplicationGuide({ record }: { record: RecordData }) {
+  const course = useCourse();
+  const { user } = useSession();
+  const applicant = course.people.find((p) => p.id === record.applicantId);
+  const path = "/applications?id=" + record.id;
+  if (record.status === "PENDING") {
+    const second = record.currentStep === 2;
+    if (record.allowedActions?.includes("approve")) return null;
+    return (
+      <WorkflowSwitch role={second ? "SPACE_APPROVER" : "DEPT_APPROVER"} path={path}>
+        {second ? "切换到教室审批员" : "切换到院系审批员"}
+      </WorkflowSwitch>
+    );
+  }
+  if (record.applicantId !== user.userId) {
+    return (
+      <WorkflowSwitch role={applicant?.code} path={path}>
+        切回申请人查看结果
+      </WorkflowSwitch>
+    );
+  }
+  if (record.status !== "APPROVED") return null;
+  const start = shanghai(record.startAt);
+  const end = shanghai(record.endAt);
+  const seatEnd = start.add(user.bookingLimits?.reservationMaxHours || 4, "hour");
+  const period = {
+    roomId: record.roomId,
+    startAt: start.format(),
+    endAt: (seatEnd.isBefore(end) ? seatEnd : end).format(),
+  };
+  return (
+    <>
+      {can(user, "seat:search") &&
+        start.isAfter(shanghai(course.active ? course.time : undefined)) && (
+          <Button onClick={() => history.push("/seats?" + query(period))}>查看座位占用</Button>
+        )}
+      {course.active && can(user, "repair:create") && (
+        <Button
+          type="primary"
+          onClick={() => history.push("/repairs?" + query({ roomId: record.roomId }))}
+        >
+          前往报修
+        </Button>
+      )}
+    </>
+  );
+}
+
+function applicationNextStep(r: RecordData) {
+  if (r.status === "PENDING")
+    return `${approvalStage(r)} · ${dateTime(r.expiresAt)} 前完成，暂不占用教室`;
+  if (r.status === "APPROVED") return "两级审批已通过，该时段整间教室已保留";
+  if (r.status === "EXPIRED") return "审批超时，未保留教室";
+  if (r.status === "CANCELLED")
+    return r.cancelReason === "MAINTENANCE" ? "因教室维修，申请已取消" : r.cancelReason;
+  return null;
 }
 export default function Applications() {
   const { user } = useSession();
+  const course = useCourse();
+  const key = "course.room." + user.userId;
+  const [savedSlot] = useState(() => {
+    try {
+      const slot = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (
+        course.active &&
+        slot &&
+        shanghai(slot.startAt).isAfter(shanghai(course.time)) &&
+        shanghai(slot.endAt).isAfter(shanghai(slot.startAt))
+      )
+        return slot;
+    } catch {}
+    return undefined;
+  });
+  const [draft, setDraft] = useState<RecordData>();
   const [view, setView] = useState(
-    canAny(user, [
-      "room_application:review_dept",
-      "room_application:review_space",
-    ])
+    canAny(user, ["room_application:review_dept", "room_application:review_space"])
       ? "pending-review"
       : "mine"
   );
@@ -71,12 +176,16 @@ export default function Applications() {
   const [id, setId] = useState<string | undefined>(
     new URLSearchParams(window.location.search).get("id") || undefined
   );
+  const showDetail = (next?: string) => {
+    setId(next);
+    setWorkflowLocation({ id: next });
+  };
   const [creating, setCreating] = useState(false);
   const [time, setTime] = useState<{ startAt: string; endAt: string }>();
   const data = useData<Page<RecordData>>(
     `/room-applications?${query({ view, page, status, size: 12 })}`
   );
-  const detail = useData<RecordData>(id ? `/room-applications/${id}` : null);
+  const detail = useData<RecordData>(id ? `/room-applications/${encodeURIComponent(id)}` : null);
   const available = useData<Page<Room>>(
     time
       ? `/availability/rooms?${query({
@@ -88,7 +197,8 @@ export default function Applications() {
   );
   const action = useAction((result) => {
     if (creating && result?.id) {
-      setId(result.id);
+      if (course.active) sessionStorage.removeItem(key);
+      showDetail(result.id);
       setView("mine");
       setPage(1);
       setStatus(undefined);
@@ -96,6 +206,7 @@ export default function Applications() {
     data.reload();
     detail.reload();
     setCreating(false);
+    setTime(undefined);
   });
   const create = (room: Room) =>
     action.open({
@@ -106,6 +217,7 @@ export default function Applications() {
       fields: [
         {
           name: "purposeTitle",
+          initial: draft?.purposeTitle,
           label: "用途标题",
           placeholder: "例如：课程小组讨论…",
           required: true,
@@ -113,6 +225,7 @@ export default function Applications() {
         },
         {
           name: "purposeDescription",
+          initial: draft?.purposeDescription,
           label: "用途说明",
           placeholder: "说明活动内容、参加人数和使用需求…",
           type: "textarea",
@@ -126,16 +239,14 @@ export default function Applications() {
           type="info"
           showIcon
           title={slotLabel(time?.startAt, time?.endAt)}
-          description="先由申请人所属院系审批，再由负责这间教室的审批员确认。两级都通过后才会保留教室。"
+          description="院系初审和教室复审通过后保留整间教室。"
         />
       ),
       success: "申请已提交，等待院系审批",
     });
   const decide = (r: RecordData, approve: boolean) =>
     action.open({
-      title: approve
-        ? `通过${r.currentStep === 2 ? "教室" : "院系"}审批？`
-        : "驳回申请",
+      title: approve ? `通过${r.currentStep === 2 ? "教室" : "院系"}审批？` : "驳回申请",
       confirmText: approve
         ? `确认通过${r.currentStep === 2 ? "教室" : "院系"}审批`
         : "确认驳回申请",
@@ -148,9 +259,7 @@ export default function Applications() {
         {
           name: "comment",
           label: approve ? "审批意见（选填）" : "驳回理由",
-          placeholder: approve
-            ? "可补充使用要求…"
-            : "说明不能通过的原因，方便申请人调整…",
+          placeholder: approve ? "可补充使用要求…" : "说明不能通过的原因，方便申请人调整…",
           type: "textarea",
           required: !approve,
           max: 500,
@@ -163,8 +272,8 @@ export default function Applications() {
           {slotLabel(r.startAt, r.endAt)}
           <br />
           {r.currentStep === 2
-            ? "这是最后一步。通过后会为申请人保留该时段的整间教室；如果已被占用，本次审批不会成功。"
-            : "通过后转交教室审批员继续确认，教室此时尚未保留。"}
+            ? "通过后保留整间教室。如已有预约，复审无法通过。"
+            : "通过后转交教室复审，暂不占用教室。"}
         </p>
       ) : undefined,
       success: approve
@@ -176,6 +285,23 @@ export default function Applications() {
     });
   const buttons = (r: RecordData) => (
     <Space wrap>
+      <ApplicationGuide record={r} />
+      {r.applicantId === user.userId &&
+        can(user, "room_application:create") &&
+        ["CANCELLED", "REJECTED", "EXPIRED", "COMPLETED"].includes(r.status || "") && (
+          <Button
+            type="primary"
+            onClick={() => {
+              showDetail();
+              setDraft(r);
+              setTime(undefined);
+              setAvailablePage(1);
+              setCreating(true);
+            }}
+          >
+            重新申请
+          </Button>
+        )}
       {r.allowedActions?.includes("approve") && (
         <Button type="primary" onClick={() => decide(r, true)}>
           通过{r.currentStep === 2 ? "教室" : "院系"}审批
@@ -207,9 +333,7 @@ export default function Applications() {
               ],
               danger: true,
               description: (
-                <p>
-                  已批准的申请撤销后会释放该时段。需要修改内容时，请撤销后重新申请。
-                </p>
+                <p>已批准的申请撤销后会释放该时段。需要修改内容时，请撤销后重新申请。</p>
               ),
             })
           }
@@ -221,10 +345,7 @@ export default function Applications() {
   );
   const tabs = [
     { key: "mine", label: "我的申请" },
-    ...(canAny(user, [
-      "room_application:review_dept",
-      "room_application:review_space",
-    ])
+    ...(canAny(user, ["room_application:review_dept", "room_application:review_space"])
       ? [
           { key: "pending-review", label: "待我审批" },
           { key: "reviewed", label: "我已处理" },
@@ -235,6 +356,7 @@ export default function Applications() {
     "room_application:review_dept",
     "room_application:review_space",
   ]);
+  const canRequest = can(user, "room_application:create");
   const emptyTitle =
     view === "pending-review"
       ? "目前没有待你审批的申请"
@@ -243,32 +365,17 @@ export default function Applications() {
       : status
       ? "没有符合状态的申请"
       : "你还没有提交教室申请";
-  const emptyDescription =
-    view === "pending-review"
-      ? "这里只显示当前轮到你处理、且属于你负责院系或教室的申请。"
-      : view === "reviewed"
-      ? "你通过或驳回的申请会保留在这里，可随时查看后续结果。"
-      : status
-      ? "试试其他状态，或选择全部状态。"
-      : can(user, "room_application:create")
-      ? "点击“申请教室”，先选时段和教室，再填写用途。"
-      : "已有申请会保留在这里；如需新申请，请联系管理员开通资格。";
   return (
     <>
-      <PageHeading
-        eyebrow="ROOM APPLICATIONS"
+      <WorkflowHeading
         title={isReviewer ? "教室申请审批" : "教室申请"}
-        description={
-          isReviewer
-            ? "在“待我审批”处理当前步骤；在“我已处理”回看决定与后续结果。申请须由两位不同审批员依次确认。"
-            : "需要整间教室开展活动或集体学习时，在这里申请。院系和教室两级审批都通过后，才会保留时段。"
-        }
         action={
-          can(user, "room_application:create") ? (
+          canRequest ? (
             <Button
               type="primary"
               icon={<PlusOutlined />}
               onClick={() => {
+                setDraft(undefined);
                 setTime(undefined);
                 setAvailablePage(1);
                 setCreating(true);
@@ -279,19 +386,48 @@ export default function Applications() {
           ) : undefined
         }
       />
-      {!can(user, "room_application:create") &&
-        !canAny(user, [
-          "room_application:review_dept",
-          "room_application:review_space",
-        ]) && (
-          <Alert
-            type="info"
-            showIcon
-            className="mb-20"
-            title="整教室申请需要单独授权"
-            description="已有申请仍可查看。需要申请资格时，请联系学校管理员。"
-          />
-        )}
+      {!canRequest && !isReviewer && (
+        <>
+          {course.active && can(user, "seat:search") && (
+            <section className="panel qx-qualification">
+              <TimeFilter
+                initial={savedSlot}
+                maxHours={user.bookingLimits?.applicationMaxHours}
+                searchLabel="查询整室空闲"
+                loading={available.loading}
+                onDraftChange={() => setTime(undefined)}
+                onSearch={(value) => {
+                  sessionStorage.setItem(key, JSON.stringify(value));
+                  setTime(value);
+                  available.reload();
+                }}
+              />
+              {available.error && (
+                <Alert
+                  className="qx-denied"
+                  type="warning"
+                  showIcon
+                  title={
+                    (available.error as any).status === 403
+                      ? "当前身份无权查询整室，未创建申请"
+                      : available.error.message
+                  }
+                />
+              )}
+            </section>
+          )}
+          <section className="panel wf-qualification">
+            <TeamOutlined aria-hidden="true" />
+            <div>
+              <h2>整间教室申请资格未开通</h2>
+              <p>请联系管理员开通，已有申请仍可查看。</p>
+            </div>
+            <WorkflowSwitch role="SYSTEM_ADMIN" path={"/admin/users?grant=" + user.userId}>
+              切换到管理员开通资格
+            </WorkflowSwitch>
+          </section>
+        </>
+      )}
       <Tabs
         activeKey={view}
         onChange={(v) => {
@@ -306,14 +442,7 @@ export default function Applications() {
           </Button>
         }
       />
-      <div className="list-toolbar">
-        <p className="muted">
-          {view === "pending-review"
-            ? "先核对用途、教室和使用时段，再通过或驳回；第一级通过后仍需第二级确认。"
-            : view === "reviewed"
-            ? "这里保留你的处理记录，列表状态反映申请的最新进展。"
-            : "查看审批进度、使用时段与结果。修改已提交内容时，请先撤销再重新申请。"}
-        </p>
+      <div className="list-toolbar wf-toolbar">
         {view !== "pending-review" && (
           <Select
             aria-label="申请状态"
@@ -336,97 +465,40 @@ export default function Applications() {
         )}
       </div>
       <Failure error={data.error} onRetry={data.reload} />
-      <div className="mobile-record-cards">
-        {items(data.data).map((record) => (
-          <article className="panel mobile-record-card" key={record.id}>
-            <div className="record-title">
-              <h3>{record.purposeTitle}</h3>
-              <Status value={record.status} />
-            </div>
-            <p>
-              {record.roomName}
-              <br />
-              {slotLabel(record.startAt, record.endAt)}
-            </p>
-            <div className="mobile-card-footer">
-              <span>
-                {approvalStage(record)}
-                {record.status === "PENDING" && (
-                  <>
-                    <br />
-                    截止：{dateTime(record.expiresAt)}
-                  </>
-                )}
-              </span>
-              <Button onClick={() => setId(record.id)}>
-                {view === "pending-review" ? "查看并处理" : "查看详情"}
-              </Button>
-            </div>
-          </article>
-        ))}
-        {!data.loading && !data.error && items(data.data).length === 0 && (
-          <div className="panel">
-            <EmptyState title={emptyTitle} description={emptyDescription} />
-          </div>
-        )}
-      </div>
-      <div className="panel table-panel desktop-table">
-        <Table
-          rowKey="id"
-          loading={data.loading}
-          dataSource={items(data.data)}
-          pagination={false}
-          scroll={{ x: 700 }}
-          locale={{
-            emptyText: (
-              <EmptyState title={emptyTitle} description={emptyDescription} />
-            ),
-          }}
-          columns={[
-            {
-              title: "申请用途",
-              dataIndex: "purposeTitle",
-              render: (v, r) => (
+      <LoadingBlock loading={data.loading}>
+        <div className="wf-list">
+          {items<RecordData>(data.data).map((record) => (
+            <WorkflowCard
+              key={record.id}
+              title={record.purposeTitle}
+              mark={<TeamOutlined aria-hidden="true" />}
+              status={<Status value={record.status} />}
+              actions={
                 <Button
-                  type="link"
-                  className="table-link"
-                  onClick={() => setId(r.id)}
+                  type={view === "pending-review" ? "primary" : "default"}
+                  onClick={() => showDetail(record.id)}
                 >
-                  {v}
-                </Button>
-              ),
-            },
-            { title: "教室", dataIndex: "roomName" },
-            {
-              title: "使用时段",
-              render: (_, r) => slotLabel(r.startAt, r.endAt),
-            },
-            {
-              title: "进度与截止",
-              render: (_, r) => (
-                <>
-                  <Status value={r.status} />
-                  {r.status === "PENDING" && (
-                    <p className="muted">
-                      {approvalStage(r)}
-                      <br />
-                      {dateTime(r.expiresAt)} 前处理
-                    </p>
-                  )}
-                </>
-              ),
-            },
-            {
-              title: "操作",
-              render: (_, r) => (
-                <Button onClick={() => setId(r.id)}>
                   {view === "pending-review" ? "查看并处理" : "查看详情"}
                 </Button>
-              ),
-            },
-          ]}
-        />
-      </div>
+              }
+            >
+              <p>
+                {record.roomName} · {slotLabel(record.startAt, record.endAt)}
+              </p>
+              {record.status === "PENDING" && (
+                <p className="wf-next">
+                  {approvalStage(record)} · {dateTime(record.expiresAt)} 截止
+                </p>
+              )}
+            </WorkflowCard>
+          ))}
+        </div>
+        {(canRequest || isReviewer) && !data.loading && !data.error && !items(data.data).length && (
+          <section className="panel">
+            <EmptyState title={emptyTitle} description="" />
+          </section>
+        )}
+      </LoadingBlock>
       <Pagination
         className="pagination"
         pageSize={12}
@@ -437,19 +509,18 @@ export default function Applications() {
         showSizeChanger={false}
       />
       <Drawer
-        title="申请教室"
+        title={draft ? "重新申请教室" : "申请教室"}
+        className="wf-drawer"
+        destroyOnHidden
         open={creating}
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          setCreating(false);
+          setTime(undefined);
+        }}
         size={720}
       >
-        <Alert
-          className="mb-20"
-          showIcon
-          type="info"
-          title="申请步骤：选时段 → 选教室 → 填写用途"
-          description="提交后先由院系审批，再由教室审批员确认。两级都通过后才会保留教室。"
-        />
         <TimeFilter
+          initial={savedSlot}
           searchLabel="查询可申请教室"
           onDraftChange={() => setTime(undefined)}
           onSearch={(value) => {
@@ -461,18 +532,7 @@ export default function Applications() {
           maxHours={user.bookingLimits?.applicationMaxHours || 8}
         />
         <Failure error={available.error} onRetry={available.reload} />
-        {!time && (
-          <EmptyState
-            title="先选好使用时段"
-            description="点击“查询可申请教室”，选择一间教室后填写用途。"
-          />
-        )}
-        {time && (
-          <p className="muted">
-            查询时段：{slotLabel(time.startAt, time.endAt)}
-            。下一步，选择一间教室。
-          </p>
-        )}
+        {time && <p className="wf-tip">{slotLabel(time.startAt, time.endAt)}</p>}
         <LoadingBlock loading={available.loading}>
           <div className="available-rooms">
             {time &&
@@ -484,7 +544,7 @@ export default function Applications() {
                   <div>
                     <h3>{r.name}</h3>
                     <p>
-                      {r.campusName} · {r.buildingName}
+                      {r.campusName} · {r.buildingName} · {r.seatCount} 座
                     </p>
                   </div>
                   <Button type="primary" onClick={() => create(r)}>
@@ -496,10 +556,7 @@ export default function Applications() {
               !available.loading &&
               items(available.data).length === 0 &&
               !available.error && (
-                <EmptyState
-                  title="该时段没有可申请的教室"
-                  description="请更换时段再试。"
-                />
+                <EmptyState title="该时段没有可申请的教室" description="请更换时段再试。" />
               )}
           </div>
         </LoadingBlock>
@@ -516,32 +573,29 @@ export default function Applications() {
       </Drawer>
       <Drawer
         title="申请详情"
+        className="wf-drawer"
         open={!!id}
-        onClose={() => setId(undefined)}
+        onClose={() => showDetail()}
         size={580}
       >
         <Failure error={detail.error} onRetry={detail.reload} />
         <LoadingBlock loading={detail.loading}>
           {detail.data && (
             <>
-              <Status value={detail.data.status} />
-              <h2>{detail.data.purposeTitle}</h2>
-              <Alert
-                className="mb-20"
-                showIcon
-                type={
-                  detail.data.status === "REJECTED" ||
-                  detail.data.status === "EXPIRED"
-                    ? "warning"
-                    : "info"
-                }
-                title={
-                  detail.data.status === "PENDING"
-                    ? approvalStage(detail.data)
-                    : "申请结果"
-                }
-                description={applicationNextStep(detail.data)}
-              />
+              <div className="wf-title">
+                <h2>{detail.data.purposeTitle}</h2>
+                <Status value={detail.data.status} />
+              </div>
+              <p className="wf-place">
+                {detail.data.roomName} · {slotLabel(detail.data.startAt, detail.data.endAt)}
+              </p>
+              <p className="wf-comment">{detail.data.purposeDescription}</p>
+              {applicationNextStep(detail.data) && (
+                <p className="wf-tip">{applicationNextStep(detail.data)}</p>
+              )}
+              <div className="wf-actions">{buttons(detail.data)}</div>
+              <h3>审批进度</h3>
+              <ApplicationProgress record={detail.data} />
               <Descriptions
                 column={1}
                 items={[
@@ -551,88 +605,12 @@ export default function Applications() {
                     children: <Identifier value={detail.data.id} />,
                   },
                   {
-                    key: "room",
-                    label: "教室",
-                    children: detail.data.roomName,
-                  },
-                  {
-                    key: "time",
-                    label: "使用时段",
-                    children: slotLabel(detail.data.startAt, detail.data.endAt),
-                  },
-                  {
                     key: "expires",
                     label: "最晚审批时间",
                     children: dateTime(detail.data.expiresAt),
                   },
                 ]}
               />
-              <h3>申请用途</h3>
-              <p className="description-text">
-                {detail.data.purposeDescription}
-              </p>
-              <h3>审批进度</h3>
-              <Timeline
-                items={(detail.data.steps || []).map((s: any) => ({
-                  color:
-                    s.status === "APPROVED"
-                      ? "green"
-                      : s.status === "REJECTED"
-                      ? "red"
-                      : "gray",
-                  content: (
-                    <div>
-                      <strong>
-                        {s.stepNo === 1 ? "1. 院系审批" : "2. 教室审批"}
-                      </strong>{" "}
-                      <Tag
-                        color={
-                          s.status === "APPROVED"
-                            ? "success"
-                            : s.status === "REJECTED"
-                            ? "error"
-                            : "default"
-                        }
-                      >
-                        {s.status === "PENDING"
-                          ? detail.data?.status === "PENDING"
-                            ? "等待处理"
-                            : "未完成"
-                          : s.status === "WAITING"
-                          ? detail.data?.status === "PENDING"
-                            ? "等待院系通过"
-                            : "未进行"
-                          : s.status === "APPROVED"
-                          ? "已通过"
-                          : s.status === "REJECTED"
-                          ? "已驳回"
-                          : s.status}
-                      </Tag>
-                      {(detail.data?.actions || [])
-                        .filter((a: any) => a.stepNo === s.stepNo)
-                        .map((a: any, i: number) => (
-                          <p key={i}>
-                            {a.actorName || a.displayName || "审批人"} ·{" "}
-                            {dateTime(a.occurredAt)}
-                            <br />
-                            {a.comment ||
-                              (a.decision === "APPROVE"
-                                ? "同意申请"
-                                : "驳回申请")}
-                          </p>
-                        ))}
-                    </div>
-                  ),
-                }))}
-              />
-              {detail.data.cancelReason === "MAINTENANCE" && (
-                <Alert
-                  className="mb-20"
-                  type="warning"
-                  title="因教室维修，申请已取消。"
-                />
-              )}
-              {buttons(detail.data)}
             </>
           )}
         </LoadingBlock>

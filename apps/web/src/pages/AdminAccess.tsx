@@ -1,237 +1,892 @@
 import { useEffect, useState } from "react";
-import { Alert, App, Button, Form, Modal, Pagination, Select, Space, Tag } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  Modal,
+  Pagination,
+  Select,
+  Space,
+  Tag,
+} from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { history, useLocation } from "umi";
 import { api, ApiError, items, query } from "../services/api";
 import { roleLabel, permissionLabel } from "../access";
 import { Failure, useData } from "../components/business/common";
+import { useCourse } from "../course";
 import type { Page, RecordData } from "../services/types";
+import "../admin.css";
 
-export const responsibility = (role?: RecordData) => {
-  const descriptions: Record<string, string> = {
-    STUDENT: "查找座位、预约和签到，处理自己的预约与报修。",
-    ROOM_APPLICANT: "为活动申请整间教室，并查看两级审批进度。",
-    DEPT_APPROVER: "审核所负责院系师生提交的教室申请（第一级）。",
-    SPACE_APPROVER: "确认所负责教室是否可用，完成第二级审批。",
-    ROOM_ADMIN: "维护所负责教室的座位、开放时间和签到屏幕。",
-    PROPERTY_DISPATCHER: "为所负责教室的故障安排维修人员。",
-    REPAIRER: "处理派给自己的维修任务，提交完工说明。",
-    PROPERTY_ADMIN: "监督所负责教室的维修并验收，不能验收自己的维修。",
-    OPERATOR: "查看所负责教室的使用统计。",
-    SYSTEM_ADMIN: "维护账号、授权、系统参数和审计；业务审批需另行授权。",
-  };
-  return role ? descriptions[role.code] || "自定义职责。实际能力以此角色已勾选的权限为准。" : "先选择这个人需要承担的职责。";
+export type Scope = {
+  scopeType: string;
+  roomId?: string;
+  departmentId?: string;
+  roomName?: string;
+  departmentName?: string;
 };
-const scopeOptions = [
-  { value: "SELF", label: "仅本人业务 / 派给本人的任务" },
-  { value: "ROOM", label: "选定教室" },
-  { value: "DEPARTMENT", label: "选定院系" },
-  { value: "SHARED", label: "全校共享教室" },
-  { value: "ALL", label: "全校所有对象" },
+type Binding = { roleId: string; scopes: Scope[] };
+type Role = RecordData & { permissionCodes: string[] };
+const labels: Record<string, string> = {
+  SELF: "仅本人",
+  ROOM: "指定教室",
+  DEPARTMENT: "指定院系",
+  SHARED: "共享教室",
+  ALL: "全校",
+};
+const globalCodes = ["user:manage", "role:manage", "config:manage"];
+const departmentCode = "room_application:review_dept";
+const scopedCodes = [
+  "statistics:read",
+  "reservation:read_scope",
+  "violation:read_scope",
+  "repair:assign",
+  "repair:read_scope",
+  "repair:cancel_scope",
+  "repair:accept_scope",
+  "repair:retry_sync",
+  "room:manage",
+  "room:display_code",
+  "room_application:review_space",
+  "room_application:cancel_scope",
+  "notification:manage",
+  "audit:read",
 ];
-const isDepartmentReviewer = (role?: RecordData) => (role?.permissionCodes || []).includes("room_application:review_dept");
-const suggestedScope = (role?: RecordData) =>
-  ["STUDENT", "ROOM_APPLICANT", "REPAIRER"].includes(role?.code) ? "SELF"
-    : isDepartmentReviewer(role) ? "DEPARTMENT"
-    : role?.code === "SYSTEM_ADMIN" ? "ALL" : "ROOM";
+export const scopeLabel = (s: Scope) =>
+  s.roomName || s.departmentName || labels[s.scopeType] || "未指定";
+export const scopePayload = (s: Scope) => ({
+  scopeType: s.scopeType,
+  ...(s.scopeType === "ROOM"
+    ? { roomId: s.roomId }
+    : s.scopeType === "DEPARTMENT"
+    ? { departmentId: s.departmentId }
+    : {}),
+});
+const scopeKinds = (codes: string[]) => {
+  if (codes.some((c) => scopedCodes.includes(c)))
+    return ["ROOM", "DEPARTMENT", "SHARED", "ALL"];
+  if (codes.includes(departmentCode)) return ["DEPARTMENT", "ALL"];
+  return codes.some((c) => globalCodes.includes(c)) ? ["ALL"] : ["SELF"];
+};
+export const suggested = (codes: string[]): Scope => {
+  const first = scopeKinds(codes)[0];
+  return { scopeType: first === "ALL" ? "" : first };
+};
+export const validScopes = (scopes: Scope[]) =>
+  scopes.length > 0 &&
+  scopes.every(
+    (s) =>
+      s.scopeType &&
+      (s.scopeType !== "ROOM" || s.roomId) &&
+      (s.scopeType !== "DEPARTMENT" || s.departmentId)
+  );
 
-export function scopeExplanation(type: string, role?: RecordData) {
-  if (type === "SELF") return role?.code === "REPAIRER"
-    ? "只能处理派给自己的维修工单。"
-    : "用于本人预约、申请等个人业务。学生仍可使用共享教室和本院系教室；这不会授予管理他人业务的权限。";
-  if (type === "DEPARTMENT") return isDepartmentReviewer(role)
-    ? "按申请人的所属院系分工：审核该院系师生提交的教室申请。"
-    : "负责归属于所选院系的教室；学校共享教室需要另加负责对象。";
-  if (type === "ROOM") return "只负责下面选中的教室。多个教室请逐项添加；每项都是同一职责负责的一个对象。";
-  if (type === "SHARED") return "负责没有归属院系的共享教室，不包含院系专属教室。";
-  if (type === "ALL") return "此职责覆盖全校，但不会增加这个角色本身没有的能力。请确认确实需要全校范围。";
-  return "为这项职责选择负责对象。";
+export function useGrantTarget() {
+  const { people } = useCourse();
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  const key = params.get("grant") || params.get("preview");
+  return (
+    (key === "STUDENT" ? people.find((p) => p.code === key)?.id : key) || ""
+  );
 }
 
-function RoomChoice({ value, onChange, known, id }: {
-  value?: string; onChange?: (value: string) => void; known: Record<string, string>; id?: string;
+export function PersonChoice({
+  value,
+  onChange,
+  clear,
+}: {
+  value?: RecordData;
+  onChange: (person?: RecordData) => void;
+  clear?: boolean;
 }) {
-  const [search, setSearch] = useState("");
+  const [term, setTerm] = useState("");
   const [page, setPage] = useState(1);
-  const rooms = useData<Page<RecordData>>("/role-scope-rooms?" + query({ q: search, page, size: 20 }));
-  const [selectedNames, setSelectedNames] = useState<Record<string, string>>(known);
-  const choices = items(rooms.data).map((r) => ({
+  const users = useData<Page<RecordData>>(
+    "/users?" + query({ q: term, page, size: 20 })
+  );
+  const records = items<RecordData>(users.data);
+  const choices = records.map((r) => ({
+    label: r.displayName + " · " + r.username,
     value: r.id,
-    label: r.name + " · " + r.buildingName + " · " + (r.departmentName || "全校共享") + (r.enabled ? "" : "（已停用）"),
   }));
-  if (value && !choices.some((c) => c.value === value)) {
-    choices.unshift({ value, label: selectedNames[value] || known[value] || "已选教室（名称暂不可用，请重试查询）" });
-  }
-  return <>
-    <Select id={id} aria-label="选择教室" virtual={false} value={value}
-      onChange={(next, option: any) => {
-        setSelectedNames((previous) => ({ ...previous, [next]: option.label }));
-        onChange?.(next);
-      }}
-      showSearch={{ filterOption: false, onSearch: (next) => { setSearch(next); setPage(1); } }}
-      placeholder="搜索教室名称或教室编号…"
-      options={choices}
-      loading={rooms.loading}
-      notFoundContent={rooms.loading ? "正在查找教室…" : "没有匹配的教室，请换个名称或编号"}
-      popupRender={(menu) => <>{menu}<div style={{ padding: 8 }}>
-        <Pagination simple current={page} total={rooms.data?.total || 0} pageSize={20}
-          onChange={setPage} showSizeChanger={false} hideOnSinglePage />
-      </div></>}
-    />
-    <Failure error={rooms.error} onRetry={rooms.reload} />
-  </>;
+  if (value && !choices.some((o) => o.value === value.id))
+    choices.unshift({
+      value: value.id,
+      label: value.displayName + " · " + value.username,
+    });
+  return (
+    <>
+      <Select
+        aria-label="选择人员"
+        placeholder="搜索姓名或账号"
+        value={value?.id}
+        allowClear={clear}
+        loading={users.loading}
+        options={choices}
+        virtual={false}
+        onChange={(id) =>
+          onChange(
+            records.find((r) => r.id === id) ||
+              (value?.id === id ? value : undefined)
+          )
+        }
+        showSearch={{
+          filterOption: false,
+          onSearch: (next) => {
+            setTerm(next);
+            setPage(1);
+          },
+        }}
+        popupRender={(menu) => (
+          <>
+            {menu}
+            <Pagination
+              simple
+              current={page}
+              total={users.data?.total || 0}
+              pageSize={20}
+              onChange={setPage}
+              showSizeChanger={false}
+              hideOnSinglePage
+            />
+          </>
+        )}
+      />
+      <Failure error={users.error} onRetry={users.reload} />
+    </>
+  );
 }
 
-export function AccessEditor({ target, roles, departments, onClose, onSaved }: {
-  target: RecordData; roles: RecordData[]; departments: RecordData[];
-  onClose: () => void; onSaved: () => void;
+function RoomChoice({
+  value,
+  onChange,
+}: {
+  value: Scope;
+  onChange: (scope: Scope) => void;
 }) {
-  const [form] = Form.useForm();
+  const [term, setTerm] = useState("");
+  const [page, setPage] = useState(1);
+  const rooms = useData<Page<RecordData>>(
+    "/role-scope-rooms?" + query({ q: term, page, size: 20 })
+  );
+  const options = items(rooms.data).map((r) => ({
+    value: r.id,
+    label: r.name + " · " + r.buildingName + (r.enabled ? "" : "（已停用）"),
+  }));
+  if (value.roomId && !options.some((o) => o.value === value.roomId))
+    options.unshift({
+      value: value.roomId,
+      label: value.roomName || "已选教室",
+    });
+  return (
+    <>
+      <Select
+        aria-label="选择教室"
+        placeholder="搜索教室"
+        virtual={false}
+        value={value.roomId}
+        options={options}
+        loading={rooms.loading}
+        onChange={(roomId) =>
+          onChange({
+            scopeType: "ROOM",
+            roomId,
+            roomName: options.find((o) => o.value === roomId)?.label,
+          })
+        }
+        showSearch={{
+          filterOption: false,
+          onSearch: (next) => {
+            setTerm(next);
+            setPage(1);
+          },
+        }}
+        popupRender={(menu) => (
+          <>
+            {menu}
+            <Pagination
+              simple
+              current={page}
+              total={rooms.data?.total || 0}
+              pageSize={20}
+              onChange={setPage}
+              showSizeChanger={false}
+              hideOnSinglePage
+            />
+          </>
+        )}
+      />
+      <Failure error={rooms.error} onRetry={rooms.reload} />
+    </>
+  );
+}
+
+export function ScopeEditor({
+  codes,
+  departments,
+  scopes,
+  change,
+}: {
+  codes: string[];
+  departments: RecordData[];
+  scopes: Scope[];
+  change: (next: Scope[]) => void;
+}) {
+  const kinds = scopeKinds(codes);
+  const dept = codes.includes(departmentCode) && !kinds.includes("ROOM");
+  const simple =
+    kinds[0] === "SELF" &&
+    scopes.length === 1 &&
+    scopes[0].scopeType === "SELF";
+  if (simple) return <Tag color="green">仅本人</Tag>;
+  const changeOne = (i: number, next: Scope) =>
+    change(scopes.map((s, n) => (n === i ? next : s)));
+  return (
+    <div className="qx-ranges">
+      {codes.some((c) => globalCodes.includes(c)) && (
+        <Alert
+          type="warning"
+          showIcon
+          title="账号、角色和系统参数管理权限对全校生效"
+        />
+      )}
+      {scopes.map((s, i) => {
+        const options = Array.from(
+          new Set([...kinds, ...(s.scopeType ? [s.scopeType] : [])])
+        );
+        return (
+          <div key={i} className="qx-range">
+            <Select
+              value={s.scopeType || undefined}
+              aria-label="授权范围"
+              placeholder="选择范围"
+              options={options.map((value) => ({
+                value,
+                label:
+                  dept && value === "DEPARTMENT" ? "申请人院系" : labels[value],
+              }))}
+              onChange={(scopeType) => changeOne(i, { scopeType })}
+            />
+            {s.scopeType === "ROOM" && (
+              <RoomChoice value={s} onChange={(next) => changeOne(i, next)} />
+            )}
+            {s.scopeType === "DEPARTMENT" && (
+              <Select
+                aria-label="选择院系"
+                placeholder="选择院系"
+                value={
+                  s.departmentId &&
+                  (departments.some((d) => d.id === s.departmentId)
+                    ? s.departmentId
+                    : {
+                        value: s.departmentId,
+                        label: s.departmentName || "已选院系",
+                      })
+                }
+                showSearch={{ optionFilterProp: "label" }}
+                options={departments.map((d) => ({
+                  value: d.id,
+                  label: d.name,
+                }))}
+                onChange={(id: any) =>
+                  changeOne(i, {
+                    scopeType: "DEPARTMENT",
+                    departmentId: id,
+                    departmentName: departments.find((d) => d.id === id)?.name,
+                  })
+                }
+              />
+            )}
+            {scopes.length > 1 && (
+              <Button
+                type="text"
+                danger
+                aria-label="移除范围"
+                icon={<DeleteOutlined />}
+                onClick={() => change(scopes.filter((_, n) => n !== i))}
+              />
+            )}
+          </div>
+        );
+      })}
+      {(!scopes.length ||
+        (kinds.length > 1 && !scopes.some((s) => s.scopeType === "ALL"))) && (
+        <Button
+          type="link"
+          icon={<PlusOutlined />}
+          onClick={() => change([...scopes, suggested(codes)])}
+        >
+          添加范围
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Retain the original key AND body after transport failures, even if other data reloads.
+type Command = { path: string; method: string; body: unknown };
+export function useGrantSave(onClose: () => void) {
+  const [pending, setPending] = useState<{
+    request: Command;
+    key: string;
+    at: number;
+  }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
-  const [key, setKey] = useState(() => crypto.randomUUID());
   const [dirty, setDirty] = useState(false);
-  const [pendingAt, setPendingAt] = useState<number>();
-  const [expired, setExpired] = useState(false);
-  const [pending, setPending] = useState<Record<string, any>>();
-  const { message, modal } = App.useApp();
-  const bindings = Form.useWatch("bindings", form) || [];
-  const original = target.roleBindings || target.bindings || [];
-  const knownRooms = Object.fromEntries(original.flatMap((b: any) => (b.scopes || [])
-    .filter((s: any) => s.roomId).map((s: any) => [s.roomId, s.roomName || "已选教室（名称暂不可用）"])));
-  const knownDepartments = Object.fromEntries(original.flatMap((b: any) => (b.scopes || [])
-    .filter((s: any) => s.departmentId).map((s: any) => [s.departmentId, s.departmentName || "已选院系"])));
-  const conflict = error instanceof ApiError && error.status === 409;
-  useEffect(() => { form.setFieldsValue({ bindings: original.map((b: any) => ({
-    roleId: b.roleId, scopes: b.scopes || [],
-  })) }); }, [target.id]);
+  const { modal } = App.useApp();
+  const conflict =
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.code === "VERSION_CONFLICT";
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+    if (!dirty && !pending) return;
+    const leave = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", leave);
+    return () => window.removeEventListener("beforeunload", leave);
+  }, [dirty, pending]);
   const close = () => {
     if (busy) return;
-    if (!dirty && !pending) return onClose();
+    if (!pending && !dirty) return onClose();
     modal.confirm({
-      title: pending ? "保存结果尚未确认" : "放弃尚未保存的授权调整？",
-      content: pending ? "返回后请先刷新账号列表，核对授权是否已生效，再开始新的修改。" : "关闭后将保留上一次保存的授权。",
-      okText: "关闭并返回", cancelText: "继续查看", onOk: onClose,
+      title: pending
+        ? "保存结果尚未确认，关闭后请刷新核对。"
+        : "放弃未保存的更改？",
+      okText: "关闭",
+      cancelText: "返回",
+      onOk: onClose,
     });
   };
-  const save = async () => {
-    if (busy || conflict || expired) return;
-    if (pendingAt && Date.now() - pendingAt >= 24 * 60 * 60 * 1000) {
-      setExpired(true);
-      return;
-    }
+  const save = async (request: Command, done: (result: RecordData) => void) => {
+    if (busy || conflict) return;
+    const sending = pending || {
+      request,
+      key: crypto.randomUUID(),
+      at: Date.now(),
+    };
+    if (Date.now() - sending.at >= 86400000)
+      return setError(new Error("原请求已过期，请关闭并刷新核对授权。"));
+    setBusy(true);
+    setError(undefined);
     try {
-      const values = pending ? undefined : await form.validateFields();
-      const body = pending || {
-        bindings: (values.bindings || []).map((b: any) => ({
-          roleId: b.roleId,
-          scopes: (b.scopes || []).map((s: any) => ({
-            scopeType: s.scopeType,
-            ...(s.scopeType === "DEPARTMENT" ? { departmentId: s.departmentId }
-              : s.scopeType === "ROOM" ? { roomId: s.roomId } : {}),
-          })),
-        })),
-        expectedVersion: target.version,
-      };
-      setBusy(true);
-      setError(undefined);
-      try {
-        await api("/users/" + target.id + "/role-bindings", { method: "PUT", body, key });
-        message.success("授权已保存，请通知该用户重新登录");
-        onSaved();
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 0) { setPending(body); setPendingAt((previous) => previous || Date.now()); }
-        throw e;
-      }
-    } catch (e: any) {
-      if (e.errorFields?.length) form.scrollToField(e.errorFields[0].name, { focus: true });
-      else if (e instanceof Error) setError(e);
-    } finally { setBusy(false); }
+      const result = await api(sending.request.path, {
+        ...sending.request,
+        key: sending.key,
+      });
+      setPending(undefined);
+      setDirty(false);
+      done(result);
+    } catch (e) {
+      setPending(e instanceof ApiError && e.status === 0 ? sending : undefined);
+      setError(e as Error);
+    } finally {
+      setBusy(false);
+    }
   };
-  return <Modal open title={"设置职责与负责对象 · " + target.displayName} width={760}
-    onCancel={close} onOk={save} confirmLoading={busy}
-    okButtonProps={{ disabled: conflict || expired }}
-    okText={pending ? "重试原请求" : "保存授权"} cancelText="返回账号列表">
-    <p>先选“这个人能做什么”，再选“由他负责哪些对象”。每项职责单独设置，保存后该用户需重新登录。</p>
-    <Failure error={error} />
-    {expired && <Alert type="warning" showIcon title="原请求已超过可安全重试的时间"
-      description="请返回并刷新账号列表，先核对授权结果，再决定是否需要新的修改。" className="mb-20" />}
-    {conflict && <Alert type="warning" showIcon title="这位用户的授权已发生变化"
-      description="返回账号列表并刷新，再打开最新授权进行调整。" className="mb-20" />}
-    {pending && <Alert type="warning" showIcon title="尚未确认是否保存成功"
-      description="当前内容已保留，请重试原请求；重试不会重复添加授权。" className="mb-20" />}
-    <Form form={form} layout="vertical" disabled={busy || !!pending || conflict}
-      onValuesChange={() => { setDirty(true); setKey(crypto.randomUUID()); }}>
-      <Form.List name="bindings">
-        {(fields, { add, remove }) => <>
-          {fields.length === 0 && <Alert type="info" title="尚未分配职责" description="添加所需职责后再保存。没有业务职责的账号不能创建新的预约或申请。" className="mb-20" />}
-          {fields.map(({ key: fieldKey, name }) => {
-            const selected = roles.find((r) => r.id === bindings[name]?.roleId);
-            const codes = selected?.permissionCodes || [];
-            return <section className="binding-card" key={fieldKey}>
-              <div className="binding-title">
-                <Form.Item name={[name, "roleId"]} label={(name + 1) + ". 能做什么"}
-                  rules={[{ required: true, message: "请选择一项职责" }]}>
-                  <Select placeholder="选择职责…" showSearch={{ optionFilterProp: "label" }}
-                    options={roles.map((r) => ({ value: r.id, label: roleLabel(r) + (r.code === "STUDENT" && !target.schoolNo ? "（需先有学号）" : ""),
-                      disabled: (r.code === "STUDENT" && !target.schoolNo) || bindings.some((b: any, i: number) => i !== name && b?.roleId === r.id) }))} />
-                </Form.Item>
-                <Button type="text" danger disabled={busy || !!pending || conflict} icon={<DeleteOutlined />} aria-label={"移除第 " + (name + 1) + " 项职责"}
-                  onClick={() => { remove(name); setDirty(true); setKey(crypto.randomUUID()); }}>移除</Button>
-              </div>
-              <p>{responsibility(selected)}</p>
-              {selected && <details className="mb-20"><summary>{"查看此角色当前的 " + codes.length + " 项权限"}</summary>
-                <Space wrap>{codes.map((code: string) => <Tag key={code}>{permissionLabel(code)}</Tag>)}</Space>
-              </details>}
-              <Form.List name={[name, "scopes"]}>
-                {(scopes, { add: addScope, remove: removeScope }) => <>
-                  <h4>负责哪些对象</h4>
-                  {!scopes.length && <p className="muted">尚未设置负责对象。管理职责需要明确对象后才能处理业务。</p>}
-                  {scopes.map(({ key: scopeKey, name: scopeName }) => {
-                    const scope = bindings[name]?.scopes?.[scopeName] || {};
-                    return <div key={scopeKey} className="mb-20">
-                      <div className="scope-row">
-                        <Form.Item name={[scopeName, "scopeType"]} label={"负责对象 " + (scopeName + 1)}
-                          rules={[{ required: true, message: "请选择负责对象的类型" }]}>
-                          <Select options={scopeOptions} placeholder="选择对象类型…" />
-                        </Form.Item>
-                        {scope.scopeType === "ROOM" && <Form.Item name={[scopeName, "roomId"]} label="选择教室"
-                          rules={[{ required: true, message: "请按名称选择教室" }]}>
-                          <RoomChoice known={knownRooms} />
-                        </Form.Item>}
-                        {scope.scopeType === "DEPARTMENT" && <Form.Item name={[scopeName, "departmentId"]}
-                          label={isDepartmentReviewer(selected) ? "申请人所属院系" : "教室所属院系"}
-                          rules={[{ required: true, message: "请选择院系" }]}>
-                          <Select showSearch={{ optionFilterProp: "label" }} placeholder="选择院系…"
-                            options={[...departments.map((d) => ({ value: d.id, label: d.name + (d.enabled ? "" : "（已停用）") })),
-                              ...Object.entries(knownDepartments).filter(([id]) => !departments.some((d) => d.id === id))
-                                .map(([id, label]) => ({ value: id, label: String(label) }))]} />
-                        </Form.Item>}
-                        <Button type="text" danger disabled={busy || !!pending || conflict} icon={<DeleteOutlined />} aria-label={"移除第 " + (scopeName + 1) + " 个负责对象"}
-                          onClick={() => { removeScope(scopeName); setDirty(true); setKey(crypto.randomUUID()); }} />
-                      </div>
-                      <p className="muted" style={{ marginTop: 0 }}>{scopeExplanation(scope.scopeType, selected)}</p>
-                    </div>;
-                  })}
-                  <Button type="dashed" disabled={!selected || busy || !!pending || conflict}
-                    onClick={() => { addScope({ scopeType: suggestedScope(selected) }); setDirty(true); setKey(crypto.randomUUID()); }}>
-                    {scopes.length ? "再添加一个负责对象" : "添加负责对象"}
+  return {
+    busy,
+    locked: busy || !!pending || conflict,
+    pending,
+    error,
+    save,
+    close,
+    changed: () => {
+      setError(undefined);
+      setDirty(true);
+    },
+  };
+}
+
+type Preview = {
+  enabled: boolean;
+  permissionCodes: string[];
+  rooms: { roomId: string; permissionCodes: string[] }[];
+};
+type PreviewProps = {
+  target: RecordData;
+  draft?: object;
+  primary?: Scope;
+  onValid?: (valid: boolean) => void;
+  verify?: boolean;
+};
+
+export function Preview({
+  target,
+  draft,
+  primary,
+  onValid,
+  verify,
+}: PreviewProps) {
+  const directory = useData<Page<RecordData>>("/role-scope-rooms?size=100");
+  const [picked, setPicked] = useState<Scope>();
+  const [other, setOther] = useState<Scope>();
+  const [result, setResult] = useState<{
+    key: string;
+    data?: Preview;
+    error?: Error;
+  }>();
+  const { active, people, switchTo } = useCourse();
+  const persona = active && people.find((p) => p.id === target.id);
+  const choices = items<RecordData>(directory.data).filter((r) => r.enabled);
+  const named = (r?: RecordData): Scope | undefined =>
+    r && { scopeType: "ROOM", roomId: r.id, roomName: r.name };
+  const first = picked || primary || named(choices[0]);
+  const second =
+    (other?.roomId !== first?.roomId && other) ||
+    named(choices.find((r) => r.id !== first?.roomId));
+  const list = [first, second].filter((v): v is Scope => !!v?.roomId);
+  const body = JSON.stringify({
+    expectedVersion: target.version,
+    roomIds: list.map((s) => s.roomId),
+    ...draft,
+  });
+  const path = "/users/" + target.id + "/role-preview";
+  const key = path + body;
+  const current = result?.key === key ? result : undefined;
+  useEffect(() => {
+    onValid?.(false);
+    if (!directory.data) return;
+    let mounted = true;
+    const timer = window.setTimeout(() => {
+      api<Preview>(path, { method: "POST", body: JSON.parse(body) })
+        .then((data) => {
+          if (mounted) {
+            setResult({ key, data });
+            onValid?.(true);
+          }
+        })
+        .catch((error) => {
+          if (mounted) setResult({ key, error });
+        });
+    }, 120);
+    return () => {
+      mounted = false;
+      window.clearTimeout(timer);
+    };
+  }, [key, directory.data]);
+  const checks = current?.data;
+  const rows = [
+    "statistics:read",
+    "reservation:read_scope",
+    "repair:assign",
+    ...scopedCodes.filter(
+      (c) =>
+        ![
+          "statistics:read",
+          "reservation:read_scope",
+          "repair:assign",
+        ].includes(c) && checks?.permissionCodes.includes(c)
+    ),
+  ];
+  const applied = checks?.permissionCodes.includes("room_application:create");
+  return (
+    <section className="qx-preview">
+      <h3>{verify ? "实际权限" : "保存前预览"}</h3>
+      <Failure
+        error={directory.error || current?.error}
+        onRetry={directory.reload}
+      />
+      {!checks && !directory.error && !current?.error && (
+        <span role="status">核对权限中…</span>
+      )}
+      {checks && !checks.enabled && <Alert type="warning" title="账号已停用" />}
+      {checks && (
+        <div className="qx-decision">
+          <span>申请整间教室</span>
+          <Verdict allow={!!applied} />
+        </div>
+      )}
+      {checks &&
+        list.map((s, i) => {
+          const allowed =
+            checks.rooms.find((c) => c.roomId === s.roomId)?.permissionCodes ||
+            [];
+          return (
+            <div className="qx-room-check" key={i}>
+              {verify ? (
+                <RoomChoice
+                  value={s}
+                  onChange={(next) =>
+                    i === 0 ? setPicked(next) : setOther(next)
+                  }
+                />
+              ) : (
+                <strong>{s.roomName}</strong>
+              )}
+              {rows.map((code) => (
+                <div key={code} className="qx-decision">
+                  <span>{permissionLabel(code)}</span>
+                  <Verdict allow={allowed.includes(code)} />
+                </div>
+              ))}
+              {verify &&
+                persona &&
+                checks.permissionCodes.includes("statistics:read") && (
+                  <Button
+                    block
+                    type={
+                      allowed.includes("statistics:read")
+                        ? "primary"
+                        : "default"
+                    }
+                    onClick={() =>
+                      switchTo(
+                        persona.code,
+                        "/admin/statistics?roomId=" + s.roomId
+                      )
+                    }
+                  >
+                    {allowed.includes("statistics:read") ? "查看" : "尝试查看"}
+                    {s.roomName}统计
                   </Button>
-                </>}
-              </Form.List>
-            </section>;
+                )}
+            </div>
+          );
+        })}
+      {checks && verify && (
+        <details>
+          <summary>全部功能权限（{checks.permissionCodes.length}）</summary>
+          <Space wrap>
+            {checks.permissionCodes.map((code) => (
+              <Tag key={code}>{permissionLabel(code)}</Tag>
+            ))}
+          </Space>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function Verdict({ allow }: { allow: boolean }) {
+  return (
+    <span className={allow ? "qx-allow" : "qx-deny"}>
+      {allow ? "允许" : "拒绝"}
+    </span>
+  );
+}
+
+export function RoleList({
+  person,
+  roles,
+}: {
+  person: RecordData;
+  roles: RecordData[];
+}) {
+  const grants: Binding[] = person.roleBindings || [];
+  return (
+    <div className="qx-bound">
+      {grants.length
+        ? grants.map((g) => (
+            <div key={g.roleId}>
+              <strong>
+                {roleLabel(roles.find((r) => r.id === g.roleId)) ||
+                  "未启用角色"}
+              </strong>
+              <span>{g.scopes.map(scopeLabel).join("、") || "未指定"}</span>
+            </div>
+          ))
+        : "未授权"}
+    </div>
+  );
+}
+
+export function studentQualification(person: RecordData, roles: RecordData[]) {
+  const grants: Binding[] = person.roleBindings || [];
+  const held = roles.filter((r) => grants.some((g) => g.roleId === r.id));
+  const role = roles.find((r) => r.code === "ROOM_APPLICANT");
+  // The shortcut is only safe while this mutable role has exactly the applicant capabilities.
+  if (
+    !role ||
+    !held.some((r) => r.code === "STUDENT") ||
+    !role.permissionCodes.includes("room_application:create") ||
+    !role.permissionCodes.every((c: string) =>
+      [
+        "room_application:create",
+        "room_application:read_own",
+        "room_application:cancel_own",
+      ].includes(c)
+    )
+  )
+    return;
+  if (
+    held.some(
+      (r) =>
+        r.permissionCodes.includes("room_application:create") &&
+        r.id !== role.id
+    )
+  )
+    return;
+  return { role, has: held.includes(role) };
+}
+
+export function AccessEditor({
+  target,
+  roles,
+  departments,
+  onClose,
+  onSaved,
+  quick,
+}: {
+  target: RecordData;
+  roles: RecordData[];
+  departments: RecordData[];
+  onClose: () => void;
+  onSaved: (canApply: boolean) => void;
+  quick?: boolean;
+}) {
+  const original: Binding[] = target.roleBindings || [];
+  const qualification = studentQualification(target, roles);
+  const [bindings, setBindings] = useState<Binding[]>(() => {
+    if (!quick || !qualification) return original;
+    if (qualification.has)
+      return original.filter((g) => g.roleId !== qualification.role.id);
+    return [
+      ...original,
+      { roleId: qualification.role.id, scopes: [{ scopeType: "SELF" }] },
+    ];
+  });
+  const [valid, setValid] = useState(false);
+  const action = useGrantSave(onClose);
+  const { message } = App.useApp();
+  const lookup = (id: string) =>
+    roles.find((r) => r.id === id) as Role | undefined;
+  const update = (next: Binding[]) => {
+    action.changed();
+    setValid(false);
+    setBindings(next);
+  };
+  const edit = (i: number, value: Binding) =>
+    update(bindings.map((g, n) => (n === i ? value : g)));
+  const complete = bindings.every(
+    (g) => lookup(g.roleId) && validScopes(g.scopes)
+  );
+  const body = {
+    expectedVersion: target.version,
+    bindings: bindings.map((g) => ({
+      roleId: g.roleId,
+      roleVersion: lookup(g.roleId)?.version,
+      scopes: g.scopes.map(scopePayload),
+    })),
+  };
+  const grants = bindings.map((b) => lookup(b.roleId));
+  const primary = bindings.flatMap((b) => b.scopes).find((s) => s.roomId);
+  const added = grants.filter(
+    (role) => role && !original.some((g) => g.roleId === role.id)
+  );
+  const removed = original.filter(
+    (g) => !bindings.some((b) => b.roleId === g.roleId)
+  );
+  const save = () =>
+    action.save(
+      { path: "/users/" + target.id + "/role-bindings", method: "PUT", body },
+      () => {
+        message.success("已保存授权");
+        onSaved(
+          grants.some(
+            (r) => !!r?.permissionCodes.includes("room_application:create")
+          )
+        );
+      }
+    );
+  return (
+    <Modal
+      open
+      width={960}
+      title={"设置职责 · " + target.displayName}
+      onCancel={action.close}
+      onOk={save}
+      confirmLoading={action.busy}
+      cancelText="返回账号列表"
+      okText={action.pending ? "重试原请求" : "保存授权"}
+      okButtonProps={{
+        disabled: !action.pending && (!complete || !valid || action.locked),
+      }}
+    >
+      <Failure error={action.error} />
+      <div className="qx-draft">
+        <div className="qx-editor" inert={action.locked || undefined}>
+          <h3>能做什么</h3>
+          {bindings.map((g, i) => {
+            const role = grants[i];
+            return (
+              <section className="qx-grant" key={i}>
+                <div className="qx-line">
+                  <Select
+                    aria-label={"第 " + (i + 1) + " 项职责"}
+                    placeholder="选择职责"
+                    value={role?.id}
+                    showSearch={{ optionFilterProp: "label" }}
+                    options={roles.map((r) => ({
+                      value: r.id,
+                      label: roleLabel(r),
+                      disabled:
+                        (r.code === "STUDENT" && !target.schoolNo) ||
+                        bindings.some((b, n) => i !== n && r.id === b.roleId),
+                    }))}
+                    onChange={(roleId) =>
+                      edit(i, {
+                        roleId,
+                        scopes: [
+                          suggested(lookup(roleId)?.permissionCodes || []),
+                        ],
+                      })
+                    }
+                  />
+                  <Button
+                    type="text"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label={"移除第 " + (i + 1) + " 项职责"}
+                    onClick={() => update(bindings.filter((_, n) => n !== i))}
+                  >
+                    移除
+                  </Button>
+                </div>
+                {role && (
+                  <>
+                    <strong>负责哪些对象</strong>
+                    <ScopeEditor
+                      codes={role.permissionCodes}
+                      departments={departments}
+                      scopes={g.scopes}
+                      change={(scopes) => edit(i, { ...g, scopes })}
+                    />
+                    <details>
+                      <summary>
+                        包含 {role.permissionCodes.length} 项权限
+                      </summary>
+                      <Space wrap>
+                        {role.permissionCodes.map((c) => (
+                          <Tag key={c}>{permissionLabel(c)}</Tag>
+                        ))}
+                      </Space>
+                    </details>
+                  </>
+                )}
+              </section>
+            );
           })}
-          <Button type="dashed" block icon={<PlusOutlined />} disabled={busy || !!pending || conflict}
-            onClick={() => { add({ scopes: [] }); setDirty(true); setKey(crypto.randomUUID()); }}>添加另一项职责</Button>
-        </>}
-      </Form.List>
-    </Form>
-    <Alert style={{ marginTop: 20 }} type="info" showIcon title="审批与维修仍须分工"
-      description="申请人不能审批自己的申请，两级审批须由不同人员完成；维修人不能验收自己的维修。系统管理员也遵守这些规则。" />
-  </Modal>;
+          <Button
+            block
+            type="dashed"
+            icon={<PlusOutlined />}
+            disabled={!complete}
+            onClick={() => update([...bindings, { roleId: "", scopes: [] }])}
+          >
+            添加职责
+          </Button>
+          {qualification &&
+            !bindings.some((g) => g.roleId === qualification.role.id) &&
+            !qualification.has && (
+              <Button
+                block
+                type="primary"
+                onClick={() =>
+                  update([
+                    ...bindings,
+                    {
+                      roleId: qualification.role.id,
+                      scopes: [{ scopeType: "SELF" }],
+                    },
+                  ])
+                }
+              >
+                开通整室申请资格
+              </Button>
+            )}
+          <div className="qx-changes">
+            {added.map((r) => (
+              <Tag color="green" key={r?.id}>
+                新增 {roleLabel(r)}
+              </Tag>
+            ))}
+            {removed.map((g) => (
+              <Tag color="red" key={g.roleId}>
+                撤销 {roleLabel(lookup(g.roleId))}
+              </Tag>
+            ))}
+            {bindings.map((g) => {
+              const before = original.find((b) => b.roleId === g.roleId);
+              if (
+                !before ||
+                JSON.stringify(before.scopes.map(scopePayload)) ===
+                  JSON.stringify(g.scopes.map(scopePayload))
+              )
+                return null;
+              return (
+                <div key={g.roleId}>
+                  {roleLabel(lookup(g.roleId))} ·{" "}
+                  {before.scopes.map(scopeLabel).join("、") || "未指定"}
+                  {" → "}
+                  {g.scopes.map(scopeLabel).join("、")}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {complete ? (
+          <Preview
+            target={target}
+            draft={body}
+            primary={primary}
+            onValid={setValid}
+          />
+        ) : (
+          <Alert type="warning" title="请选择职责并补全负责范围" showIcon />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+export function PreviewPane({
+  people,
+  roles,
+  edit,
+}: {
+  people: RecordData[];
+  roles: RecordData[];
+  edit: (p: RecordData) => void;
+}) {
+  const targetId = useGrantTarget();
+  const target =
+    people.find((p) => p.id === targetId) ||
+    (!targetId ? people[0] : undefined);
+  const bindings: Binding[] = target?.roleBindings || [];
+  const primary = bindings
+    .filter((b) =>
+      roles
+        .find((r) => r.id === b.roleId)
+        ?.permissionCodes.includes("statistics:read")
+    )
+    .flatMap((b) => b.scopes)
+    .find((s) => s.roomId);
+  return (
+    <div className="qx-draft qx-overview">
+      <section className="panel qx-editor">
+        <h3>授权人员</h3>
+        <PersonChoice
+          value={target}
+          onChange={(r) => r && history.push("/admin/users?preview=" + r.id)}
+        />
+        {target && (
+          <>
+            <RoleList person={target} roles={roles} />
+            <Button onClick={() => edit(target)}>调整或撤销授权</Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => history.push("/admin/roles?grant=" + target.id)}
+            >
+              新建角色并授权
+            </Button>
+          </>
+        )}
+      </section>
+      {target && (
+        <Preview key={target.id} target={target} primary={primary} verify />
+      )}
+    </div>
+  );
 }

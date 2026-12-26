@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   Button,
@@ -14,14 +14,20 @@ import {
   ReloadOutlined,
   ArrowRightOutlined,
   CalendarOutlined,
-  EnvironmentOutlined,
+  ClockCircleOutlined,
 } from "@ant-design/icons";
 import { history } from "umi";
 import { can } from "../access";
+import { useCourse } from "../course";
+import {
+  WorkflowHeading,
+  WorkflowCard,
+  WorkflowSwitch,
+  setWorkflowLocation,
+} from "./WorkflowParts";
 import { useSession } from "../services/session";
 import { items, query } from "../services/api";
 import {
-  PageHeading,
   useData,
   useAction,
   LoadingBlock,
@@ -36,24 +42,67 @@ import {
 } from "../components/business/common";
 import type { Page, RecordData } from "../services/types";
 function reservationNextStep(record: RecordData) {
+  const start = shanghai(record.startAt);
   if (record.status === "RESERVED")
-    return `签到时间：${dateTime(record.startAt)} 至 ${dateTime(
-      shanghai(record.startAt).add(15, "minute").format()
-    )} 前。到教室查看当日签到码。`;
-  if (record.status === "CHECKED_IN")
-    return "已签到，可按预约时段使用座位；结束后自动完成。";
+    return record.allowedActions?.includes("check-in")
+      ? `请在 ${start.add(15, "minute").format("HH:mm")} 前输入教室签到码`
+      : `签到时段 ${start.format("HH:mm")} – ${start.add(15, "minute").format("HH:mm")} 前`;
+  if (record.status === "CHECKED_IN") return "已签到，到时自动结束";
   if (record.cancelReason === "MAINTENANCE" || record.status === "INTERRUPTED")
-    return "教室维修影响了本次预约，不计未签到。如需继续自习，请重新选座。";
-  if (record.status === "NO_SHOW")
-    return "超过签到时间，座位已释放；你仍可重新预约。";
-  if (record.status === "CANCELLED")
-    return "预约已取消，座位已释放。需要使用时可再次预约。";
-  if (record.status === "COMPLETED")
-    return "本次使用已结束。再次预约会创建一条新的记录。";
-  return "";
+    return "因维修停止使用，不计未签到";
+  if (record.status === "NO_SHOW") return "签到已超时，座位已释放";
+  if (record.cancelReason === "ADMIN_CANCEL") return "管理员已取消预约";
+  return null;
+}
+
+function CheckInGuide({ record }: { record: RecordData }) {
+  const course = useCourse();
+  const { user } = useSession();
+  const [busy, setBusy] = useState(false);
+  if (!course.active) return null;
+  if (record.status === "CHECKED_IN")
+    return (
+      <Button type="primary" onClick={() => history.push("/applications")}>
+        去申请整间教室
+      </Button>
+    );
+  if (record.status !== "RESERVED") return null;
+  const person = course.people.find((p) => p.id === user.userId);
+  if (!person) return null;
+  const start = shanghai(record.startAt);
+  if (start.isAfter(shanghai(course.time))) {
+    return (
+      <Button
+        type="primary"
+        icon={<ClockCircleOutlined aria-hidden="true" />}
+        loading={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await course.advance(start.format());
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        推进到{" "}
+        {start.format(start.isSame(shanghai(course.time), "day") ? "HH:mm" : "MM月DD日 HH:mm")}
+      </Button>
+    );
+  }
+  if (!record.allowedActions?.includes("check-in")) return null;
+  return (
+    <WorkflowSwitch
+      role="ROOM_ADMIN"
+      path={`/display/${record.roomId}?${query({ reservation: record.id, actor: person.code })}`}
+    >
+      查看签到屏
+    </WorkflowSwitch>
+  );
 }
 export default function Reservations() {
   const { user } = useSession();
+  const course = useCourse();
   const maySearch = can(user, "seat:search");
   const [tab, setTab] = useState("bookings");
   const [status, setStatus] = useState<string>();
@@ -77,13 +126,38 @@ export default function Reservations() {
           : undefined,
     })}`
   );
-  const detail = useData<RecordData>(id ? `/reservations/${id}` : null);
+  const detail = useData<RecordData>(id ? `/reservations/${encodeURIComponent(id)}` : null);
+  const showDetail = (next?: string) => {
+    setId(next);
+    setWorkflowLocation({ id: next });
+  };
+  // Refresh permissions at time boundaries without guessing allowed actions locally.
+  useEffect(() => {
+    if (course.active) return;
+    const now = shanghai();
+    const records = [...items<RecordData>(data.data), ...(detail.data ? [detail.data] : [])];
+    const times = records.flatMap((r) =>
+      r.status === "RESERVED"
+        ? [shanghai(r.startAt), shanghai(r.startAt).add(15, "minute")]
+        : r.status === "CHECKED_IN"
+        ? [shanghai(r.endAt)]
+        : []
+    );
+    const next = Math.min(...times.map((t) => t.diff(now)).filter((ms) => ms > 0));
+    if (!Number.isFinite(next)) return;
+    const interval = window.setTimeout(() => {
+      data.reload();
+      detail.reload();
+    }, next + 500);
+    return () => window.clearTimeout(interval);
+  }, [course.active, data.data, detail.data, data.reload, detail.reload]);
   const action = useAction(() => {
     data.reload();
     detail.reload();
   });
   const controls = (r: RecordData) => (
     <Space wrap>
+      <CheckInGuide record={r} />
       {r.allowedActions?.includes("check-in") && (
         <Button
           type="primary"
@@ -100,7 +174,6 @@ export default function Reservations() {
                   required: true,
                   max: 32,
                   placeholder: "输入教室屏幕上的 8 位编码…",
-                  help: "请查看当前教室的签到屏幕；无需填写教室编号或座位号。",
                 },
               ],
               description: (
@@ -156,10 +229,8 @@ export default function Reservations() {
   );
   return (
     <>
-      <PageHeading
-        eyebrow="MY STUDY PLAN"
+      <WorkflowHeading
         title="我的座位预约"
-        description="查看使用时间、到场签到或取消预约。取消须在开始前完成，签到须在开始后的 15 分钟内完成。"
         action={
           maySearch ? (
             <Button type="primary" onClick={() => history.push("/seats")}>
@@ -180,7 +251,7 @@ export default function Reservations() {
         ]}
       />
       {tab === "bookings" && (
-        <div className="list-toolbar">
+        <div className="list-toolbar wf-toolbar">
           <Select
             aria-label="预约状态"
             placeholder="全部状态"
@@ -225,52 +296,37 @@ export default function Reservations() {
         </div>
       )}
       {tab === "violations" && (
-        <Alert
-          className="mb-20"
-          type="info"
-          showIcon
-          title="仅记录未按时签到的预约"
-          description="维修造成的取消或中断不计入未签到。记录用于本人查看，不影响预约资格。"
-        />
+        <Alert className="mb-20" type="info" showIcon title="维修取消或中断不计入未签到" />
       )}
       <Failure error={data.error} onRetry={data.reload} />
       <LoadingBlock loading={data.loading}>
-        <div className="record-list">
+        <div className="wf-list">
           {items<RecordData>(data.data).map((r) => (
-            <article
-              className="panel reservation-card"
-              data-reservation-id={r.id}
+            <WorkflowCard
               key={r.id}
+              reservationId={r.id}
+              title={
+                r.roomName
+                  ? r.roomName + (r.seatCode ? " · " + r.seatCode + " 号座位" : "")
+                  : "未签到记录"
+              }
+              status={<Status value={r.status || "NO_SHOW"} />}
+              mark={<CalendarOutlined aria-hidden="true" />}
+              actions={
+                <>
+                  {tab === "bookings" && controls(r)}
+                  <Button onClick={() => showDetail(r.reservationId || r.id)}>查看详情</Button>
+                </>
+              }
             >
-              <div className="record-date">
-                <CalendarOutlined />
-                <strong>
-                  {dateTime(r.startAt || r.occurredAt).split(" ")[0]}
-                </strong>
-                <span>
-                  {r.seatCode ? `${r.seatCode} 号座位` : "未签到记录"}
-                </span>
-              </div>
-              <div className="record-body">
-                <div className="record-title">
-                  <h3>{r.roomName || "预约记录"}</h3>
-                  <Status value={r.status || "NO_SHOW"} />
-                </div>
-                <p>{slotLabel(r.startAt, r.endAt)}</p>
-                <span className="muted">
-                  <EnvironmentOutlined /> {r.buildingName || "校园自习空间"}
-                </span>
-                {tab === "bookings" && (
-                  <p className="booking-next-step">{reservationNextStep(r)}</p>
-                )}
-              </div>
-              <div className="record-actions">
-                <Button onClick={() => setId(r.reservationId || r.id)}>
-                  查看详情
-                </Button>
-                {tab === "bookings" && controls(r)}
-              </div>
-            </article>
+              <p>
+                {r.buildingName && r.buildingName + " · "}
+                {r.startAt ? slotLabel(r.startAt, r.endAt) : dateTime(r.occurredAt)}
+              </p>
+              {tab === "bookings" && reservationNextStep(r) && (
+                <p className="wf-next">{reservationNextStep(r)}</p>
+              )}
+            </WorkflowCard>
           ))}
         </div>
         {!data.loading && !data.error && items(data.data).length === 0 && (
@@ -285,10 +341,10 @@ export default function Reservations() {
               }
               description={
                 tab === "violations"
-                  ? "按时签到，一起让空间更好用。"
+                  ? ""
                   : status || range
                   ? "试试其他状态或日期，也可以清除筛选查看全部记录。"
-                  : "点击“查找座位”，选择时间和座位后即可预约。"
+                  : ""
               }
               action={
                 tab === "bookings" && (status || range) ? (
@@ -322,8 +378,9 @@ export default function Reservations() {
       />
       <Drawer
         title="预约详情"
+        className="wf-drawer"
         open={!!id}
-        onClose={() => setId(undefined)}
+        onClose={() => showDetail()}
         size={520}
       >
         <Failure error={detail.error} onRetry={detail.reload} />
@@ -354,31 +411,27 @@ export default function Reservations() {
                       ? dateTime(detail.data.checkedInAt)
                       : "尚未签到",
                   },
-                  {
-                    key: "reason",
-                    label: "取消原因",
-                    children:
-                      (
+                  ...(detail.data.cancelReason
+                    ? [
                         {
-                          USER_CANCEL: "本人取消",
-                          MAINTENANCE: "教室维修",
-                          ADMIN_CANCEL: "管理取消",
-                        } as any
-                      )[detail.data.cancelReason] || "—",
-                  },
+                          key: "reason",
+                          label: "取消原因",
+                          children:
+                            (
+                              {
+                                USER_CANCEL: "本人取消",
+                                MAINTENANCE: "教室维修",
+                                ADMIN_CANCEL: "管理取消",
+                              } as Record<string, string>
+                            )[detail.data.cancelReason] || detail.data.cancelReason,
+                        },
+                      ]
+                    : []),
                 ]}
               />
-              <Alert
-                className="mb-20"
-                type={detail.data.status === "NO_SHOW" ? "warning" : "info"}
-                showIcon
-                title={
-                  detail.data.status === "RESERVED"
-                    ? "下一步：到教室后签到"
-                    : "本次预约说明"
-                }
-                description={reservationNextStep(detail.data)}
-              />
+              {reservationNextStep(detail.data) && (
+                <p className="wf-tip">{reservationNextStep(detail.data)}</p>
+              )}
               {controls(detail.data)}
             </>
           )}

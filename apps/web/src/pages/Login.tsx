@@ -1,140 +1,174 @@
-import { useState } from "react";
-import { Button, Form, Input } from "antd";
+import { useEffect, useState } from "react";
+import { Alert, Button, Form, Input, Select } from "antd";
 import {
   ArrowRightOutlined,
-  BookOutlined,
   LockOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { clearCsrf, csrf } from "../services/api";
-import { postApiV1AuthLogin } from "../services/generated/core/api/auth";
-import { Failure } from "../components/business/common";
+import {
+  postApiV1AuthLogin,
+  postApiV1AuthDevice,
+} from "../services/generated/core/api/auth";
+import { useCourse, roleTitle } from "../course";
+
 export default function Login({ onLogin }: { onLogin: () => void }) {
+  const c = useCourse();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Error>();
-  const login = async (v: any) => {
+  const [error, setError] = useState("");
+  const [code, setCode] = useState("");
+  const [form] = Form.useForm();
+  const request = async () => {
     setBusy(true);
-    setError(undefined);
     try {
-      await postApiV1AuthLogin(v);
+      setCode((await postApiV1AuthDevice()).code);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (!code || c.authorized) return;
+    const timer = window.setInterval(c.refresh, 3500);
+    return () => window.clearInterval(timer);
+  }, [code, c.authorized]);
+  const login = async (fresh: boolean) => {
+    if (busy) return;
+    const fields = await form.validateFields().catch(() => null);
+    if (!fields) return;
+    setBusy(true);
+    setError("");
+    try {
+      await postApiV1AuthLogin(fields);
       clearCsrf();
       await csrf();
-      onLogin();
+      if (c.active) {
+        if (fresh) await c.start();
+        else window.location.replace("/");
+      } else onLogin();
     } catch (e) {
-      setError(e as Error);
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <div className="login-page">
-      <section className="login-art">
-        <div className="brand light">
-          <span className="brand-mark">
-            <BookOutlined />
-          </span>
-          <div>
-            栖学<span>CAMPUS SPACE</span>
-          </div>
+    <main className="qx-entry">
+      <section className="qx-cover">
+        <div className="qx-wordmark">
+          <img src="/favicon.svg" alt="" width="42" height="42" />
+          栖学
         </div>
-        <div className="login-statement">
-          <span className="eyebrow">留一方空间，给专注的你</span>
-          <h1>
-            坐下来。
-            <br />
-            让想法，
-            <br />
-            <em>慢慢生长。</em>
-          </h1>
-          <p>
-            从一张自习座位开始，
-            <br />
-            让每一次校园空间使用都井然有序。
-          </p>
-        </div>
-        <div className="room-illustration" aria-hidden="true">
-          <div className="window-frame">
-            <i />
-            <i />
-            <i />
-          </div>
-          <div className="desk">
-            <i />
-            <b />
-          </div>
-          <div className="chair" />
-          <div className="plant">
-            <i />
-            <i />
-            <i />
-            <b />
-          </div>
-          <span className="illustration-label">YOUR SPACE TO FOCUS</span>
-        </div>
-        <div className="login-art-footer">
-          校园资源服务平台 <span>01 / FOCUS</span>
+        <h1>
+          留一方空间，
+          <br />
+          给专注的你。
+        </h1>
+      </section>
+      <section className="qx-login">
+        <div>
+          <h2>
+            {c.enabled && !c.authorized ? "授权这台设备" : "欢迎回到栖学"}
+          </h2>
+          {error && (
+            <Alert className="error-box" title={error} type="error" showIcon />
+          )}
+          {c.enabled && !c.authorized ? (
+            <div className="qx-approval">
+              {code ? (
+                <>
+                  <p>请在 10 分钟内通过服务器核准申请码</p>
+                  <output>{code}</output>
+                  <Button block size="large" onClick={c.refresh}>
+                    检查授权状态
+                  </Button>
+                  <Button type="link" onClick={request} loading={busy}>
+                    重新申请
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <p>首次使用需授权浏览器。授权后即可选择身份登录。</p>
+                  <Button
+                    block
+                    size="large"
+                    type="primary"
+                    loading={busy}
+                    onClick={request}
+                  >
+                    申请设备授权
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : (
+            <Form
+              form={form}
+              layout="vertical"
+              requiredMark={false}
+              onFinish={() => login(false)}
+              disabled={busy || c.busy}
+              initialValues={{ username: c.people[0]?.username }}
+            >
+              <Form.Item
+                name="username"
+                label={c.enabled ? "登录身份" : "账号"}
+                rules={[{ required: true, message: "请选择或输入账号" }]}
+              >
+                {c.enabled ? (
+                  <Select
+                    size="large"
+                    options={c.people.map((p) => ({
+                      value: p.username,
+                      label: p.name + "　" + roleTitle(p.code),
+                    }))}
+                  />
+                ) : (
+                  <Input
+                    size="large"
+                    prefix={<UserOutlined />}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    maxLength={64}
+                  />
+                )}
+              </Form.Item>
+              <Form.Item
+                name="password"
+                label="密码"
+                rules={[{ required: true, message: "请输入密码" }]}
+              >
+                <Input.Password
+                  size="large"
+                  prefix={<LockOutlined />}
+                  autoComplete="current-password"
+                />
+              </Form.Item>
+              <Button
+                block
+                htmlType="submit"
+                size="large"
+                type="primary"
+                loading={busy}
+              >
+                {c.enabled ? "继续上次" : "登录"} <ArrowRightOutlined />
+              </Button>
+              {c.enabled && (
+                <Button
+                  className="qx-new"
+                  block
+                  size="large"
+                  onClick={() => login(true)}
+                >
+                  开始新一轮
+                </Button>
+              )}
+            </Form>
+          )}
         </div>
       </section>
-      <section className="login-form-area">
-        <div className="login-form">
-          <div className="eyebrow">校园自习室资源系统</div>
-          <h2>欢迎回到栖学</h2>
-          <p className="muted">预约自习座位、申请教室，或处理审批与维修。</p>
-          <Failure error={error} />
-          <Form
-            layout="vertical"
-            onFinish={login}
-            disabled={busy}
-            requiredMark={false}
-            scrollToFirstError={{ focus: true }}
-          >
-            <Form.Item
-              name="username"
-              label="账号"
-              rules={[{ required: true, message: "请输入账号" }]}
-            >
-              <Input
-                prefix={<UserOutlined />}
-                size="large"
-                placeholder="输入管理员为你开通的账号…"
-                spellCheck={false}
-                autoCapitalize="none"
-                autoComplete="username"
-                maxLength={64}
-              />
-            </Form.Item>
-            <Form.Item
-              name="password"
-              label="密码"
-              rules={[{ required: true, message: "请输入密码" }]}
-            >
-              <Input.Password
-                prefix={<LockOutlined />}
-                size="large"
-                placeholder="请输入密码"
-                autoComplete="current-password"
-              />
-            </Form.Item>
-            <Button
-              type="primary"
-              size="large"
-              htmlType="submit"
-              block
-              loading={busy}
-            >
-              登录 <ArrowRightOutlined />
-            </Button>
-          </Form>
-          <div className="login-help">
-            账号由学校统一开通。
-            <br />
-            如需开通账号或重置密码，请联系系统管理员。
-          </div>
-        </div>
-        <footer>
-          校园空间，有序共享。<span>Asia/Shanghai · 中国标准时间</span>
-        </footer>
-      </section>
-    </div>
+    </main>
   );
 }

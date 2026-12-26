@@ -177,8 +177,7 @@ export function EmptyState({
       description={
         <>
           <strong>{title}</strong>
-          <p>{description}</p>
-        </>
+          </>
       }
     >
       {action}
@@ -199,9 +198,7 @@ export function PageHeading({
   return (
     <header className="page-heading">
       <div>
-        <div className="eyebrow" aria-hidden="true">{eyebrow}</div>
         <h1>{title}</h1>
-        <p>{description}</p>
       </div>
       {action}
     </header>
