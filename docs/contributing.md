@@ -12,6 +12,7 @@
 4. 开发阶段按[测试指南](development/testing.md)只做本次改动必要的针对性验证或缺陷复现，然后提交 PR。完整 `./scripts/check`、真实 PG/HTTP/SMTP 集成和发布浏览器 E2E 交给 codex-lb 上的 GitHub Actions，不在 Mac 或服务器开发目录预先重复整套检查；定位具体 CI 失败或用户明确要求时再做针对性复现。快检 `--unit-only` 不代表完整验收，合入仍须核对最新 SHA 的完整 CI 成功。实际执行、取消与尚未验证的范围分别记录。
 5. 复核差异、生成漂移、链接、敏感内容和输出。只暂存本次文件，使用 Conventional Commits；正文写任务/需求编号与原因，一个逻辑改动一笔提交，不冒充其他模型或人类署名。
 6. 在 codex-lb 的工作分支提交并通过 GitHub PR 合入 main。核对最新 SHA 的完整 CI，使用 rebase merge、默认不 squash。需要更新基线时先 rebase 再验证，不重写 main 历史。`General` ruleset 要求最新基线上的 `verify`、`ci-gate` 通过并解决评审会话；禁止强推、删除 main 和绕过规则。`ci-gate` 在 GitHub-hosted runner 只检查 verify 结果，不检出代码；完整测试仍在 codex-lb。专用 runner、同机资源与外部 fork 审批边界见[GitHub 工作流](operations/github.md)，不能为让检查变绿放宽可信代码边界或跳过 job。
+7. 合并后查看 [Deploy merged PR](../.github/workflows/deploy.yml)。确认发布、部署和线上版本，合并后不再打标签或重跑全套测试。排查方法见[运维手册](operations/github.md)。
 
 当前用户已授权本项目在 codex-lb 自主开发、提交、发版、生产上线及最终 PR 合并；操作依据与配置边界见[交付 ADR](adr/0004-github-codex-lb-production.md)和[公开仓库与保护 ADR](adr/0005-public-repository-protection.md)。不伪造第二位人工审批人，未提供的外部 SMTP 不得报告真实收信已验。
 

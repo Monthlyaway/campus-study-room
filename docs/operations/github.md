@@ -17,11 +17,13 @@ git fetch origin
 
 先检查未提交变更和当前分支，再创建自己的 `ycy/` 工作分支。所有代码编辑、构建、commit 和 push 在上述服务器执行。不能在 Mac clone 后直接推 GitHub，也不能使用现有生产目录做测试状态目录。
 
-服务器资源约为 2 核、2 GiB RAM、4 GiB swap。Actions 使用本仓库专用 self-hosted runner 2.338.1，Docker 29.1.3 / Compose 2.40.3（Ubuntu 包完整版本 `2.40.3+ds1-0ubuntu1~22.04.1`，CI 严格比对完整值）；版本来源见[依赖基线](../dependency-baseline.json)。工作流以 `campus-study-room-codex-lb` concurrency 组串行调度，构建与集成按阶段执行；部署还持有生产环境文件锁。运行前核对 runner 在线、目标仓库和完整提交。只允许可信项目代码使用该 runner；不可信 fork/PR 不应取得服务器或生产访问能力。
+服务器资源约为 2 核、2 GiB RAM、4 GiB swap。Actions 使用本仓库专用 self-hosted runner 2.338.1，Docker 29.1.3 / Compose 2.40.3（Ubuntu 包完整版本 `2.40.3+ds1-0ubuntu1~22.04.1`，CI 严格比对完整值）；版本来源见[依赖基线](../dependency-baseline.json)。单台专用 runner 串行执行构建与发布任务。每个 PR 独立排队，生产按 `campus-study-room-codex-lb-production` 串行调度，构建与集成按阶段执行；部署还持有生产环境文件锁。运行前核对 runner 在线、目标仓库和完整提交。只允许可信项目代码使用该 runner；不可信 fork/PR 不应取得服务器或生产访问能力。
 
 ## 检查和合入
 
-工作流按 `verify → publish → deploy` 顺序执行：verify 负责验证；publish 和 deploy 只在版本 tag 发布路径执行。deploy 单独绑定 `production` environment，使用只读 contents/packages 与 deployments 写权限，可在部署失败后独立重跑。main 的 push、目标为 main 的 PR、版本 tag push 和手动 `workflow_dispatch` 会触发工作流；工作分支通过 PR 验证，不再同时对 feature push 重复运行，以免占满 2 GiB 服务器。需要独立调试时可在可信 `ycy/` 分支手动 dispatch。实际执行还要求 owner actor/triggering actor、同仓库可信引用，准确条件以[工作流源码](../../.github/workflows/ci.yml)为准。每个 PR 的最新提交由 Actions 实际运行完整 `./scripts/check`，包括编译、生成客户端差异、类型/单元检查和真实 PostgreSQL/HTTP/SMTP 测试，并完成隔离 test 部署、三应用版本核对和真实浏览器 E2E。开发目录仅按改动运行针对性验证，不在 Mac 或 codex-lb 提 PR 前重复整套门禁；CI 失败后可针对性复现，用户明确要求时可例外运行。版本 tag 按正式工作流重新验证候选。失败、缺失、零用例、必需套件跳过或旧 SHA 的绿色结果均不能当作当前候选通过。
+**合并即部署。** [PR 工作流](../../.github/workflows/ci.yml)负责完整验证，[部署工作流](../../.github/workflows/deploy.yml)只在 main 更新时自动发布和部署。无需手工打版本标签。两个工作流只允许维护者的可信事件使用本项目 runner。
+
+PR 最新提交在 codex-lb 运行完整 `./scripts/check`，包括编译、生成客户端差异、类型与单元检查和真实 PostgreSQL/HTTP/SMTP 集成。随后构建三个镜像，部署到独立的 test 环境，核对版本并执行真实浏览器 E2E。开发阶段只做定向验证。必要时可从可信 `ycy/` 分支手动启动诊断，诊断结果不能发布。
 
 合入顺序：
 
@@ -29,7 +31,7 @@ git fetch origin
 2. 推送工作分支并创建 PR，由 PR Actions 承担完整检查、真实集成与 E2E。比较最新 main，必要时 rebase，再由 Actions 验证新的 head SHA。
 3. 复核 PR 的最新 head SHA、全部必要 Actions 结果及其真实报告。失败的候选继续修复，不能删检查、降低断言或手写成功结果。
 4. 使用 GitHub rebase merge，不 squash，不产生 merge commit。核对 PR 已合并、main 历史线性、每个逻辑提交仍存在。
-5. 核对 main 对应工作流，再将通过 test 的不可变镜像组合晋级发布和生产。
+5. 在 Actions 查看 Deploy merged PR。确认 publish 和 deploy 都成功，再从公网核对三应用版本。若失败，先检查对应作业，不重打标签。
 
 ### General 分支保护
 
@@ -56,23 +58,13 @@ Release 应保存源码、清单、校验和与 Actions 运行链接。源码归
 
 ## 发布命令与产物
 
-[CI 工作流](../../.github/workflows/ci.yml)的 `verify` 先执行完整检查，再运行 `python3 scripts/ci-release.py`。它要求真实 GitHub Actions 身份和当前 checkout SHA；分支候选使用 `ci-<run>-<attempt>-<sha>` 身份，版本 tag 候选使用 tag 本身。每次 run 使用自己的 Compose project、状态目录及随机回环端口；结束时停止并移除本 run 的容器/网络，保留命名卷与私有诊断状态。
+构建时按 PR 编号确定版本。例如第 8 个 PR 对应 `v0.3.8`。每次验证使用独立 Compose 项目、状态目录及随机回环端口，结束后移除本次容器和网络。合并前保留三应用本地镜像。测试证据经隐私检查后上传到 `verified-release-<runId>-<attempt>`，保留 14 天。
 
-测试产物为 `output/container-release/manifest.json`、`result.json`、`services.log` 和 `output/browser/`；报告上传前经过秘密检查，artifact 名为 `verified-release-<runId>-<attempt>`。实际报告必须包含完整真实容器/浏览器成功证据及清单 SHA，不能手写 passed 或复用其他 run。
+main 的 publish 作业执行 `python3 scripts/github-release.py publish`。它通过 GitHub 查找唯一已合并的 PR，核对最新 main、合并前基线和 PR 的完整 Git 文件树。只认同仓库、同分支、准确 head 最新一次 PR 运行的成功结果，要求 verify、ci-gate 及步骤实际通过。校验 GitHub 制品摘要后只读取测试清单和结果两份 JSON。核对通过后直接发布原镜像 ID，自动创建指向 main 合入提交的标签和 Release。标签不触发新验证。
 
-仅版本 tag 的 `publish` job 在 `verify` 成功后执行：
+deploy 作业绑定 production 环境，下载 `published-release-<main 工作流运行 ID>`，执行 `python3 scripts/github-release.py deploy output/github-release`。它只有 contents 和 packages 读取权限以及部署写权限。工作流通过临时凭据访问 GHCR。禁止在开发终端伪造 GitHub 环境执行发布。
 
-```sh
-python3 scripts/github-release.py publish
-```
-
-随后独立的 `deploy` job 下载本次已发布的 `published-release-<tag>` artifact，并执行：
-
-```sh
-python3 scripts/github-release.py deploy output/github-release
-```
-
-这两条由 workflow 在服务器执行，不应通过伪造 `GITHUB_*` 环境变量从开发 shell 模拟通过。workflow token 通过 `GH_TOKEN` 注入，使用临时 Docker 凭据目录，不写入源码或命令参数。publish 要求候选在 main 历史中、工作区干净、本 run 测试匹配；已存在的 Release 或镜像版本拒绝覆盖。
+核对版本时，三个版本接口的 `commit` 必须与 PR head 和已测镜像一致。rebase 后的 main 提交号在 `mainCommit`，标签和源码归档使用此提交号。两者的 `tree` 必须一致。构建记录里的 `runId` 和 `runAttempt` 标记验证来源，`publishRunId` 标记主分支发布任务。依据见 [ADR 0007](../adr/0007-merge-deploy.md)。
 
 发布先将通过 test 的三个 image ID 推到 GHCR，再按 registry digest 重新 pull 并比对 image ID。`output/github-release/` 包含 `manifest.json`、`tested-manifest.json`、`container-test.json`、`source.tar.gz`、`build.json`、`SHA256SUMS` 及 Release 说明。manifest 记录 `ghcr-digest` 传输格式、每个应用的 digest 引用和内容 ID，以及 PostgreSQL/Mailpit 固定运行镜像。`tested-manifest.json` 保存 test 实际验证的原清单；推广校验将测试 run/attempt、commit、releaseId、迁移/配置摘要和三应用 image ID 绑定到发布清单。GitHub Release 从草稿变为发布后，deploy 再核对稳定 Release、tag SHA、GitHub 发布资产的服务端 digest、私有包及拉取镜像的内容 ID，从同一源码归档部署；相邻本地校验文件本身不作为发布者身份依据，不重建应用镜像。
 
@@ -93,7 +85,11 @@ cd /home/ubuntu/Codes/campus-study-room
 
 默认资源预算为 core 512 MiB、repair 448 MiB、PostgreSQL 256 MiB、Mailpit 96 MiB、Web 64 MiB；两后端分别使用 192 MiB Java heap、128 MiB metaspace 与 6 个数据库连接。迁移器容器限制 384 MiB、Java heap 128 MiB；PostgreSQL 使用 64 MiB shared buffers、最多 40 个连接。配置键在新 `compose.env` 中，不能因一次 OOM 把所有限制取消或并行运行更多构建。预算是限制，不是实测容量；首次上线与 CI 共同运行时检查内存、swap、OOM 和入口健康。
 
-证书、反代和首次生产配置就绪后，由正常版本 tag 工作流推广候选。成功信号是 published Release、完整部署步骤成功、三应用 digest/commit/release 一致、HTTPS 登录页和 readiness 正常。bootstrap 只建立系统管理员，不授予业务审批资格；正式用户与授权由管理员按[用户管理工作流](../user-guide/workflows.md)配置。备份调度与恢复验证按[运维手册](runbook.md)，不能把成功启动等同数据保护已经通过。
+证书、反代和首次生产配置就绪后，由首次通过检查并合入 main 的 PR 自动触发发布。成功信号是 published Release、完整部署步骤成功、三应用 digest/commit/release 一致、HTTPS 登录页和 readiness 正常。bootstrap 只建立系统管理员，不授予业务审批资格；正式用户与授权由管理员按[用户管理工作流](../user-guide/workflows.md)配置。备份调度与恢复验证按[运维手册](runbook.md)，不能把成功启动等同数据保护已经通过。
+
+## 网页加载
+
+Web 容器对带内容哈希的 JS、CSS 启用 gzip 和 30 天缓存。首页、前端路由和版本文件要求重新验证，API 不使用静态文件缓存。排查白屏时核对网页引用的实际文件是否返回 200，缺失的脚本应返回 404。维护窗口继续返回 503。
 
 ## IP HTTPS 与续期
 
@@ -130,6 +126,8 @@ systemctl list-timers campus-study-room-certificate.timer --all --no-pager
 | GHCR / Release 写入失败 | 仓库 owner、workflow token 的 packages/contents 权限与私有访问 | 修复授权后恢复同一候选发布，不上传到公开替代仓库 |
 | 生产 deploy job 失败 | pending/schema/current 清单、维护标记、日志、备份 | 排除真实原因后仅重跑失败的 deploy job，复用已发布 artifact；按[发布故障流程](runbook.md#发布失败或入口持续-503)处理，保留数据与失败证据 |
 
-publish 仍要求同一次 run attempt 的测试证据，且拒绝覆盖已有 tag 的 Release/Packages。部署失败时不要重跑全部作业来重新发布同一 tag；独立 deploy 会重新核对已发布资产和镜像，再从保留的 pending 状态按正式门禁继续。若失败发生在 publish 且已经留下部分远端资产，先核实哪些不可变资产已存在，保留失败记录，不删除或移动 tag 来伪装首次发布。
+如果 PR 制品已过期、测试镜像缺失或两棵文件树不一致，发布会停止。合并前可对最新 PR 重新执行验证。合并后若已无法恢复原制品，重新提交 PR 生成可验证的新版本。若 main 已前进，检查最新部署，禁止将过期作业覆盖到线上。
+
+发布器拒绝覆盖已有 tag、Release 或 Packages。部署失败时不要重跑全部作业来重新发布同一 tag；独立 deploy 会重新核对已发布资产和镜像，再从保留的 pending 状态按正式门禁继续。若失败发生在 publish 且已经留下部分远端资产，先核实哪些不可变资产已存在，保留失败记录，不删除或移动 tag 来伪装首次发布。
 
 旧 GitLab Runner、内网镜像绕行和 v0.1.0 历史说明保留在 [GitLab 归档手册](gitlab.md)，不用于新工作流授权或绕过失败。

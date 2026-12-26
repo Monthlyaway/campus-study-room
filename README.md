@@ -40,6 +40,8 @@ cd campus-study-room
 
 ## 当前交付
 
+**合并即发布。** PR 运行一次全套测试。合入 main 后自动发布同一组三个镜像并部署，无需手工打标签。进度和失败处理见 [GitHub 运维手册](docs/operations/github.md)。
+
 P0 覆盖账号与权限、预约、教室审批、维修闭环，以及安装、不可变发布、备份和回退。当前 GitHub Actions 使用 codex-lb 的专用 runner，三应用通过 GHCR Packages 保存，发行信息见 [GitHub Releases](https://github.com/Monthlyaway/campus-study-room/releases)。工作分支完成针对性验证后提交 PR，由 PR Actions 执行完整检查、集成和 E2E；main 由 [General 分支规则](https://github.com/Monthlyaway/campus-study-room/rules/25729390)保护：最新基线上的 `verify` 与 `ci-gate` 必须通过，使用 rebase merge，不 squash，保留每个逻辑提交。Mac 或 codex-lb 开发目录不在提 PR 前重复运行完整门禁；CI 失败时按失败点复现，用户明确要求时可另行执行。
 
 原 GitLab v0.1.0 / Linux ARM64 交付按[历史发布记录](docs/evidence/gitlab-release-v0.1.0.md)保留。新服务器、Linux AMD64、HTTPS 与生产运行以本次[进度](docs/progress.md)和[证据索引](docs/evidence/README.md)为准；不能用旧通过结果代替。邮件仍使用 Mailpit，外部 SMTP 实际收信未提供验收条件；P1 自然语言业务 Agent 未启动。用户调整的开发、资源与交付边界见 [ADR 0004](docs/adr/0004-github-codex-lb-production.md)；后续公开仓库与分支保护决策见 [ADR 0005](docs/adr/0005-public-repository-protection.md)。

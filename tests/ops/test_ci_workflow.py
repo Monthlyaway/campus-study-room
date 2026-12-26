@@ -17,16 +17,20 @@ class TrustedEventTest(unittest.TestCase):
         return dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY='Monthlyaway/campus-study-room',
                     GITHUB_ACTOR='Monthlyaway', GITHUB_TRIGGERING_ACTOR='Monthlyaway', RUNNER_NAME='codex-lb-campus-study-room',
                     GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/ycy/ci', GITHUB_SHA=SHA, **updates)
-    def test_owner_branch_main_and_release_are_accepted(self):
-        for ref in ['refs/heads/main','refs/heads/ycy/fix','refs/tags/v0.2.0']:
-            env=self.env(); env['GITHUB_REF']=ref
+    def test_only_main_push_and_manual_branch_diagnostics_are_accepted(self):
+        for kind,ref in [('push','refs/heads/main'),('workflow_dispatch','refs/heads/ycy/fix')]:
+            env=self.env(); env.update(GITHUB_EVENT_NAME=kind, GITHUB_REF=ref)
             self.assertEqual(SHA, preflight.validate(env, {}))
     def test_wrong_actor_repo_runner_or_execution_is_rejected(self):
+        for kind,ref in [('push','refs/heads/ycy/ci'),('push','refs/tags/v0.3.8'),
+                         ('workflow_dispatch','refs/heads/main')]:
+            env=self.env(); env.update(GITHUB_EVENT_NAME=kind, GITHUB_REF=ref)
+            with self.assertRaises(RuntimeError): preflight.validate(env,{})
         for key,value in [('GITHUB_ACTIONS','false'),('GITHUB_REPOSITORY','other/repo'),
                           ('GITHUB_ACTOR','contributor'),('GITHUB_TRIGGERING_ACTOR','contributor'),('RUNNER_NAME','other'),
                           ('GITHUB_SHA','main'),('GITHUB_EVENT_NAME','pull_request_target'),
                           ('GITHUB_REF','refs/heads/untrusted'),('GITHUB_REF','refs/tags/v0.2.0/injected')]:
-            env=self.env(); env[key]=value
+            env=self.env(); env['GITHUB_REF']='refs/heads/main'; env[key]=value
             with self.subTest(key=key,value=value), self.assertRaises(RuntimeError):
                 preflight.validate(env,{})
     def test_pr_checks_exact_head_and_rejects_forks_and_wrong_base(self):
@@ -41,7 +45,10 @@ class TrustedEventTest(unittest.TestCase):
 
 class WorkflowPromotionTest(unittest.TestCase):
     @classmethod
-    def setUpClass(cls): cls.source=(ROOT/'.github/workflows/ci.yml').read_text()
+    def setUpClass(cls):
+        cls.ci = (ROOT/'.github/workflows/ci.yml').read_text()
+        cls.deployment = (ROOT/'.github/workflows/deploy.yml').read_text()
+        cls.source = cls.ci + cls.deployment[cls.deployment.index('  publish:'):]
     def job_source(self, name):
         match = re.search(
             rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -51,7 +58,7 @@ class WorkflowPromotionTest(unittest.TestCase):
         return match.group(1)
 
     def test_business_jobs_use_dedicated_runner_and_actions_are_pinned(self):
-        for action in re.findall(r'uses: (\S+)',self.source):
+        for action in re.findall(r'uses: (\S+)',self.ci+self.deployment):
             self.assertRegex(action,r'^[\w/-]+@[0-9a-f]{40}$')
         for name in ("verify", "publish", "deploy"):
             with self.subTest(job=name):
@@ -103,17 +110,36 @@ class WorkflowPromotionTest(unittest.TestCase):
                         process.stdout + process.stderr,
                     )
 
-    def test_real_gates_block_publish_and_no_cancellation_of_deployment(self):
-        for command in ['./scripts/check','python3 scripts/ci-release.py','python3 scripts/github-preflight.py']:
-            self.assertIn('run: '+command,self.source)
-        verify,publish=self.source.split('  publish:\n')
-        self.assertIn('needs: verify',publish)
-        self.assertIn("startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'",publish)
-        self.assertIn('cancel-in-progress: false',verify)
-        self.assertIn('group: campus-study-room-codex-lb',verify)
-        self.assertNotIn('packages: write',verify)
-        self.assertIn('packages: write',publish)
-        self.assertIn('persist-credentials: false',verify)
+    def test_pr_is_the_only_automatic_build_and_main_only_promotes(self):
+        self.assertIn('  pull_request:', self.ci)
+        self.assertNotIn('  push:', self.ci)
+        self.assertNotIn('packages: write', self.ci)
+        self.assertNotIn('contents: write', self.ci)
+        self.assertNotIn('publish:', self.ci)
+        self.assertNotIn('deploy:', self.ci)
+        for command in ['./scripts/check','python3 scripts/ci-release.py']:
+            self.assertIn('run: '+command, self.job_source('verify'))
+            self.assertNotIn(command, self.deployment)
+        self.assertIn('  push:\n    branches: [main]', self.deployment)
+        for event in ['  pull_request:', '  workflow_dispatch:', '    tags:']:
+            self.assertNotIn(event, self.deployment)
+        for workflow in (self.ci, self.deployment):
+            self.assertIn('cancel-in-progress: false', workflow)
+            self.assertIn('group: campus-study-room-codex-lb', workflow)
+            self.assertNotIn('pull_request_target:', workflow)
+        for job in ('verify', 'publish', 'deploy'):
+            self.assertIn('persist-credentials: false', self.job_source(job))
+            self.assertIn('run: python3 scripts/github-preflight.py', self.job_source(job))
+        publish,deploy = self.job_source('publish'), self.job_source('deploy')
+        self.assertIn('packages: write', publish)
+        self.assertIn('pull-requests: read', publish)
+        self.assertIn('python3 scripts/github-release.py publish', publish)
+        self.assertIn('needs: publish', deploy)
+        self.assertIn('name: production', deploy)
+        self.assertNotIn('packages: write', deploy)
+        self.assertIn('python3 scripts/github-release.py deploy', deploy)
+        for job in (publish,deploy):
+            self.assertIn('name: published-release-${{ github.run_id }}', job)
     def test_only_sanitized_artifact_directories_are_published(self):
         self.assertIn('output/check/',self.source)
         self.assertIn('output/container-release/',self.source)

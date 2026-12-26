@@ -1,5 +1,7 @@
 # P0 需求、实现与验收追踪
 
+REQ-ENG-05、REQ-ENG-07 的 GitHub 交付流程按 [ADR 0007](adr/0007-merge-deploy.md) 更新。PR 执行整套测试，合并到 main 后校验并发布同一批镜像。验证范围见[当前进度](progress.md)。
+
 本次扩展见[课堂设计决策](adr/0006-classroom.md)和[定点实测](evidence/classroom.md)。原交付状态保留。
 
 [当前进度](progress.md) · [证据索引](evidence/README.md) · [规格导读](reference/README.md)
