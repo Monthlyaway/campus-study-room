@@ -153,7 +153,7 @@ class RepairService {
                 case "retry-sync"->{
                     for(OutboxCommand c:outbox.findByOrderIdOrderByCreatedAtAsc(r.id))if(!c.commandType.equals("NOTIFY")&&!c.status.equals("DONE")){
                         // Do not steal an active lease: the sender may already be awaiting an HTTP response.
-                        OutboxCommand locked=outbox.lock(c.commandId).orElseThrow();locked.nextAttemptAt=now;if(!locked.status.equals("LEASED")||locked.leaseUntil==null||!locked.leaseUntil.isAfter(now)){locked.status="PENDING";locked.leaseOwner=null;locked.leaseUntil=null;}locked.updatedAt=now;
+                        OutboxCommand locked=outbox.lock(c.commandId).orElseThrow();locked.nextAttemptAt=now;if(!locked.status.equals("LEASED")||locked.leaseUntil==null||!locked.leaseUntil.isAfter(com.campus.studyroom.security.BusinessClock.wall(clock))){locked.status="PENDING";locked.leaseOwner=null;locked.leaseUntil=null;}locked.updatedAt=now;
                     }note="手动重试原同步命令";
                 }
                 default->throw new RepairException(400,"INVALID_ARGUMENT","不支持的工单操作");

@@ -14,8 +14,8 @@ public interface NotificationRepository extends JpaRepository<NotificationEntity
   @Query(
       value =
           "select * from core.notification where ((status in ('PENDING','RETRYING') and"
-              + " next_attempt_at<=:now) or (status='LEASED' and lease_until<=current_timestamp)) order by"
+              + " next_attempt_at<=:now) or (status='LEASED' and lease_until<=:wall)) order by"
               + " next_attempt_at,id limit 50 for update skip locked",
       nativeQuery = true)
-  List<NotificationEntity> due(@Param("now") java.time.Instant now);
+  List<NotificationEntity> due(@Param("now") java.time.Instant now, @Param("wall") java.time.Instant wall);
 }

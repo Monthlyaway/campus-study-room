@@ -189,7 +189,8 @@ public class Notifications {
 
   @Transactional
   public List<Map<String, Object>> claim() {
-    var due = records.due(clock.instant());
+    var wall = com.campus.studyroom.security.BusinessClock.wall(clock);
+    var due = records.due(clock.instant(), wall);
     if (due.isEmpty()) return List.of();
     var users =
         db.list(
@@ -202,7 +203,7 @@ public class Notifications {
     for (var n : due) {
       n.status = "LEASED";
       n.leaseOwner = UUID.randomUUID().toString();
-      n.leaseUntil = com.campus.studyroom.security.BusinessClock.wall(clock).plusSeconds(120);
+      n.leaseUntil = wall.plusSeconds(120);
       var row = new LinkedHashMap<String, Object>();
       row.put("id", n.id);
       row.put("leaseOwner", n.leaseOwner);
