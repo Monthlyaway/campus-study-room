@@ -31,10 +31,7 @@ import {
 import { Link, history, useLocation } from "umi";
 import { can, canAny, roleLabel } from "../access";
 import { clearCsrf } from "../services/api";
-import {
-  getApiV1AuthMe,
-  postApiV1AuthLogout,
-} from "../services/generated/core/api/auth";
+import { getApiV1AuthMe, postApiV1AuthLogout } from "../services/generated/core/api/auth";
 import { SessionContext } from "../services/session";
 import type { User } from "../services/types";
 import { useData, Failure, shanghai } from "../components/business/common";
@@ -47,6 +44,7 @@ import Notifications from "./Notifications";
 import Display from "./Display";
 import { Users, Roles, Spaces, Config, Statistics, Audit } from "./Admin";
 import "../global.css";
+import { CourseProvider, CourseHome, CourseTools, useCourse } from "../course";
 const nav = [
   {
     path: "/seats",
@@ -123,6 +121,7 @@ const nav = [
   },
 ];
 function Main() {
+  const course = useCourse();
   const location = useLocation();
   const [user, setUser] = useState<User | null>();
   const [error, setError] = useState<Error>();
@@ -143,7 +142,11 @@ function Main() {
   };
   useEffect(() => {
     refresh();
-    const expired = () => setUser(null);
+    const expired = () => {
+      setUser(null);
+      clearCsrf();
+      course.refresh();
+    };
     const permission = () => refresh();
     window.addEventListener("session-expired", expired);
     window.addEventListener("permission-changed", permission);
@@ -186,41 +189,68 @@ function Main() {
       </div>
     );
   if (!user) return <Login onLogin={refresh} />;
-  const homePath = can(user, "seat:search")
-    ? "/seats"
-    : can(user, "user:manage")
-    ? "/admin/users"
-    : can(user, "room:manage")
-    ? "/admin/spaces"
-    : can(user, "statistics:read")
-    ? "/admin/statistics"
-    : can(user, "room_application:review_dept") ||
-      can(user, "room_application:review_space")
-    ? "/applications"
-    : canAny(user, ["repair:work", "repair:assign", "repair:read_scope", "repair:accept_scope"])
-    ? "/repairs"
-    : can(user, "room_application:create")
-    ? "/applications"
-    : "/reservations";
+  const homePath =
+    course.active && can(user, "seat:search")
+      ? "/"
+      : can(user, "seat:search")
+      ? "/seats"
+      : can(user, "user:manage")
+      ? "/admin/users"
+      : can(user, "room:manage")
+      ? "/admin/spaces"
+      : can(user, "statistics:read")
+      ? "/admin/statistics"
+      : can(user, "room_application:review_dept") || can(user, "room_application:review_space")
+      ? "/applications"
+      : canAny(user, ["repair:work", "repair:assign", "repair:read_scope", "repair:accept_scope"])
+      ? "/repairs"
+      : can(user, "room_application:create")
+      ? "/applications"
+      : "/reservations";
   const path =
-    location.pathname === "/" || location.pathname === "/login"
-      ? homePath
-      : location.pathname;
-  const reviews = canAny(user, ["room_application:review_dept", "room_application:review_space", "room_application:cancel_scope"]);
-  const repairsWork = canAny(user, ["repair:read_assigned", "repair:read_scope", "repair:assign", "repair:work", "repair:accept_scope"]);
-  const visible = nav.filter((n) => n.path === "/admin/spaces" ? canAny(user, ["room:manage", "user:manage"]) : !n.permission || can(user, n.permission)).map((n) => ({
-    ...n,
-    label: n.path === "/applications" && reviews ? "教室申请审批"
-      : n.path === "/repairs" && repairsWork ? "维修工作台"
-      : n.label,
-    group: (n.path === "/applications" && reviews) || (n.path === "/repairs" && repairsWork)
-      ? "管理工作台" : n.group,
-  }));
+    location.pathname === "/" || location.pathname === "/login" ? homePath : location.pathname;
+  const reviews = canAny(user, [
+    "room_application:review_dept",
+    "room_application:review_space",
+    "room_application:cancel_scope",
+  ]);
+  const repairsWork = canAny(user, [
+    "repair:read_assigned",
+    "repair:read_scope",
+    "repair:assign",
+    "repair:work",
+    "repair:accept_scope",
+  ]);
+  const visible = nav
+    .filter((n) =>
+      n.path === "/admin/spaces"
+        ? canAny(user, ["room:manage", "user:manage"])
+        : !n.permission || can(user, n.permission)
+    )
+    .map((n) => ({
+      ...n,
+      label:
+        n.path === "/applications" && reviews
+          ? "教室申请审批"
+          : n.path === "/repairs" && repairsWork
+          ? "维修工作台"
+          : n.label,
+      group:
+        (n.path === "/applications" && reviews) || (n.path === "/repairs" && repairsWork)
+          ? "管理工作台"
+          : n.group,
+    }));
   const current = visible.find((n) => n.path === path);
-  const duties = visible.filter((n) => n.permission || n.path === homePath ||
-    (n.path === "/applications" && (reviews || can(user, "room_application:create"))) ||
-    (n.path === "/repairs" && (repairsWork || can(user, "repair:create"))));
-  const roleNames = user.roles.map((code) => roleLabel({ code })).filter(Boolean);
+  const duties = visible.filter(
+    (n) =>
+      n.permission ||
+      n.path === homePath ||
+      (n.path === "/applications" && (reviews || can(user, "room_application:create"))) ||
+      (n.path === "/repairs" && (repairsWork || can(user, "repair:create")))
+  );
+  const roleNames = user.roles
+    .map((code) => (code.startsWith("CUSTOM_") ? "自定义角色" : roleLabel({ code })))
+    .filter(Boolean);
   const defaultPath = homePath;
   const logout = async () => {
     try {
@@ -236,19 +266,22 @@ function Main() {
   const sidebar = (
     <>
       <Link to={defaultPath} className="brand">
-        <span className="brand-mark">
-          <BookOutlined />
-        </span>
-        <div>
-          栖学<span>校园自习室</span>
-        </div>
+        <img width="40" height="40" src="/favicon.svg" alt="" /> 栖学
       </Link>
       <nav aria-label="主导航">
+        {homePath === "/" && (
+          <Link
+            className={"nav-item " + (path === "/" ? "active" : "")}
+            to="/"
+            onClick={() => setMobile(false)}
+          >
+            <ApartmentOutlined /> 首页
+          </Link>
+        )}
         {["管理工作台", "个人使用"].map((group) => {
           const links = visible.filter((n) => n.group === group);
           return links.length ? (
             <div className="nav-group" key={group}>
-              <span className="nav-group-label">{group}</span>
               {links.map((n) => (
                 <Link
                   key={n.path}
@@ -266,18 +299,13 @@ function Main() {
           ) : null;
         })}
       </nav>
-      <div className="sidebar-bottom">
-        <button className="duties-link" onClick={() => { setDutiesOpen(true); setMobile(false); }}>
-          <QuestionCircleOutlined /> 我能办理哪些业务？
-        </button>
-        <button className="version-link" onClick={() => setVersionOpen(true)}>
-          版本 {version.data?.releaseId || "查看"} <ArrowRightOutlined />
-        </button>
-      </div>
     </>
   );
   let page;
   switch (path) {
+    case "/":
+      page = <CourseHome />;
+      break;
     case "/seats":
       page = <Seats />;
       break;
@@ -318,34 +346,29 @@ function Main() {
         <Result
           status="404"
           title="没有找到这个页面"
-          extra={
-            <Button onClick={() => history.push(defaultPath)}>回到首页</Button>
-          }
+          extra={<Button onClick={() => history.push(defaultPath)}>回到首页</Button>}
         />
       );
   }
   const route = nav.find((n) => n.path === path);
-  if (route?.permission && !(path === "/admin/spaces" ? canAny(user, ["room:manage", "user:manage"]) : can(user, route.permission)))
+  if (
+    route?.permission &&
+    !(path === "/admin/spaces"
+      ? canAny(user, ["room:manage", "user:manage"])
+      : can(user, route.permission))
+  )
     page = (
       <Result
         status="403"
         title="暂无页面访问权限"
         subTitle="这个页面需要单独授权。请联系系统管理员确认你能办理的业务和负责的教室。"
-        extra={
-          <Button onClick={() => history.push(defaultPath)}>
-            回到我的空间
-          </Button>
-        }
+        extra={<Button onClick={() => history.push(defaultPath)}>回到我的空间</Button>}
       />
     );
   if (path.startsWith("/display/"))
     return (
       <SessionContext.Provider value={{ user, refresh }}>
-        {can(user, "room:display_code") ? (
-          page
-        ) : (
-          <Result status="403" title="无教室屏幕权限" />
-        )}
+        {can(user, "room:display_code") ? page : <Result status="403" title="无教室屏幕权限" />}
       </SessionContext.Provider>
     );
   return (
@@ -375,19 +398,32 @@ function Main() {
                 aria-label="打开导航"
                 onClick={() => setMobile(true)}
               />
-              <span>校园空间</span>
-              <i>/</i>
-              <strong>{current?.label || "我的空间"}</strong>
             </div>
             <div className="topbar-right">
-              <span className="today-label">
-                {shanghai().format("M月D日 dddd")}
-              </span>
-              <Link to="/notifications" className="notification-link" aria-label="查看通知"><BellOutlined /></Link>
+              {course.active ? (
+                <CourseTools />
+              ) : (
+                <span className="today-label">{shanghai().format("M月D日 dddd")}</span>
+              )}
+              <Link to="/notifications" className="notification-link" aria-label="查看通知">
+                <BellOutlined />
+              </Link>
               <Dropdown
+                trigger={["click"]}
                 menu={{
                   items: [
-                    { key: "duties", label: "我的职责与可办业务", icon: <UserOutlined />, onClick: () => setDutiesOpen(true) },
+                    {
+                      key: "duties",
+                      label: "我的职责与可办业务",
+                      icon: <UserOutlined />,
+                      onClick: () => setDutiesOpen(true),
+                    },
+                    {
+                      key: "version",
+                      label: "当前版本",
+                      icon: <QuestionCircleOutlined />,
+                      onClick: () => setVersionOpen(true),
+                    },
                     {
                       key: "logout",
                       label: "退出登录",
@@ -398,13 +434,14 @@ function Main() {
                 }}
               >
                 <button className="profile-button" aria-label={`${user.displayName}，打开账号菜单`}>
-                  <Avatar
-                    size={32}
-                    style={{ background: "#e8ede6", color: "#173e3c" }}
-                  >
-                    {user.displayName?.slice(-2)}
-                  </Avatar>
-                  <span>{user.displayName}<small>{roleNames.join("、") || "校园账号"}</small></span>
+                  {course.active ? (
+                    <SettingOutlined />
+                  ) : (
+                    <Avatar size={32} style={{ background: "#e8ede6", color: "#173e3c" }}>
+                      {user.displayName?.slice(-2)}
+                    </Avatar>
+                  )}
+                  {!course.active && <span>{user.displayName}</span>}
                 </button>
               </Dropdown>
             </div>
@@ -413,24 +450,28 @@ function Main() {
             <Failure error={error} />
             {page}
           </main>
-          <footer className="app-footer">
-            <span>栖学 · 让校园空间更好用</span>
-            <span>Asia/Shanghai · 中国标准时间</span>
-          </footer>
         </div>
       </div>
       <Drawer title="我的职责与可办业务" open={dutiesOpen} onClose={() => setDutiesOpen(false)}>
         <h2>{user.displayName}</h2>
         <p>{roleNames.join("、") || "校园账号"}</p>
-        <p className="muted">选择下面的任务开始办理。每个页面只会显示你有权查看的记录和当前可执行的操作。</p>
-        <div className="duty-links">{duties.map((n) => <Link key={n.path} to={n.path} onClick={() => setDutiesOpen(false)}>{n.icon}<span>{n.label}</span><ArrowRightOutlined /></Link>)}</div>
-        <p className="muted">本人已有的预约、教室申请和报修记录仍可从导航查看。需要增加工作职责时，请联系系统管理员；授权调整后重新登录。</p>
+        <p className="muted">
+          选择下面的任务开始办理。每个页面只会显示你有权查看的记录和当前可执行的操作。
+        </p>
+        <div className="duty-links">
+          {duties.map((n) => (
+            <Link key={n.path} to={n.path} onClick={() => setDutiesOpen(false)}>
+              {n.icon}
+              <span>{n.label}</span>
+              <ArrowRightOutlined />
+            </Link>
+          ))}
+        </div>
+        <p className="muted">
+          本人已有的预约、教室申请和报修记录仍可从导航查看。需要增加工作职责时，请联系系统管理员；授权调整后重新登录。
+        </p>
       </Drawer>
-      <Drawer
-        title="当前版本"
-        open={versionOpen}
-        onClose={() => setVersionOpen(false)}
-      >
+      <Drawer title="当前版本" open={versionOpen} onClose={() => setVersionOpen(false)}>
         <p>整套服务以同一发布版本交付。</p>
         <Failure error={version.error} onRetry={version.reload} />
         <dl className="version-details">
@@ -469,7 +510,7 @@ export default function Application() {
           colorBorder: "#dce2dc",
           colorBgContainer: "#ffffff",
           borderRadius: 10,
-          fontSize: 14,
+          fontSize: 15,
           fontFamily:
             'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
           controlHeight: 38,
@@ -484,7 +525,9 @@ export default function Application() {
       }}
     >
       <AntApp>
-        <Main />
+        <CourseProvider>
+          <Main />
+        </CourseProvider>
       </AntApp>
     </ConfigProvider>
   );

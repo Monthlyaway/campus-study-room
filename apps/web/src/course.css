@@ -1,0 +1,403 @@
+.qx-entry {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 46% 1fr;
+  background: #fcfcf8;
+}
+.qx-cover {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(45px, 10vh, 110px);
+  padding: clamp(32px, 5vw, 84px);
+  background: #124f46;
+  color: #fff;
+}
+.qx-cover:after,
+.qx-hero:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(/campus.svg) right center/cover no-repeat;
+  z-index: -1;
+}
+.qx-cover:after {
+  top: 43%;
+  width: 165%;
+  left: -65%;
+  mask-image: linear-gradient(transparent, #000 33%);
+}
+.qx-wordmark {
+  font-size: 26px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  letter-spacing: 0.08em;
+}
+.qx-cover h1 {
+  font-size: clamp(32px, 4vw, 60px);
+  line-height: 1.44;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+}
+.qx-login {
+  padding: 44px 24px;
+  display: grid;
+  place-items: center;
+}
+.qx-login > div {
+  width: min(100%, 390px);
+}
+.qx-login h2 {
+  font-size: 30px;
+  color: #183d35;
+  font-weight: 650;
+  margin: 0 0 36px;
+}
+.qx-login .ant-form-item-label > label,
+.qx-approval p {
+  font-size: 16px;
+  color: #34524b;
+}
+.qx-login .ant-input-affix-wrapper,
+.qx-login .ant-select,
+.qx-login .ant-btn {
+  min-height: 48px;
+}
+.qx-login .ant-input-prefix {
+  margin-inline-end: 12px;
+  color: #718981;
+}
+.qx-login .ant-alert {
+  margin-bottom: 18px;
+}
+.qx-approval output {
+  display: block;
+  letter-spacing: 0.12em;
+  font-size: clamp(22px, 4vw, 30px);
+  font-weight: 600;
+  padding: 20px 0;
+  color: #156a58;
+  font-variant-numeric: tabular-nums;
+}
+.qx-login .qx-new {
+  margin-top: 14px;
+}
+.qx-home {
+  display: grid;
+  gap: 22px;
+}
+.qx-hero {
+  position: relative;
+  isolation: isolate;
+  border-radius: 20px;
+  background: #124f46;
+  overflow: hidden;
+  padding: clamp(28px, 3.8vw, 58px);
+  min-height: 226px;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: center;
+  gap: 30px;
+}
+.qx-hero:after {
+  left: 15%;
+  mask-image: linear-gradient(to right, transparent, #000 25%);
+}
+.qx-hero h1 {
+  font-size: clamp(28px, 2.7vw, 41px);
+  color: white;
+  font-weight: 600;
+  margin: 0;
+}
+.qx-hero a,
+.qx-quick a,
+.qx-arrange a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #183d35;
+}
+.qx-hero a {
+  font-size: 16px;
+  color: #263f35;
+  background: #f8d080;
+  padding: 13px 21px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+.qx-hero a:hover {
+  background: #ffe2a9;
+  color: #153329;
+}
+.qx-quick {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+.qx-quick a {
+  background: white;
+  border: 1px solid #e1e7df;
+  padding: 24px;
+  border-radius: 16px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.qx-quick a:hover,
+.qx-people button:hover {
+  border-color: #469883;
+  color: #156a58;
+}
+.qx-quick .anticon {
+  font-size: 24px;
+  color: #156a58;
+  background: #e3f3ec;
+  border-radius: 14px;
+  padding: 14px;
+}
+.qx-quick a:nth-child(2) .anticon {
+  color: #466e9a;
+  background: #eaf1f9;
+}
+.qx-quick a:nth-child(3) .anticon {
+  color: #a66a2f;
+  background: #f9efdb;
+}
+.qx-arrange h2 {
+  font-size: 20px;
+  color: #203d36;
+  margin: 0 0 16px;
+}
+.qx-arrange p {
+  margin: 0;
+  color: #64756e;
+}
+.qx-arrange a {
+  border-top: 1px solid #ebeee9;
+  padding: 16px 0;
+  flex-wrap: wrap;
+}
+.qx-arrange a .anticon {
+  margin-left: auto;
+}
+.qx-people {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.qx-people button {
+  cursor: pointer;
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+  flex-direction: column;
+  font-size: 15px;
+  text-align: left;
+  color: #536762;
+  padding: 15px 16px;
+  background: white;
+  border: 1px solid #dde6e0;
+  border-radius: 12px;
+}
+.qx-people button[aria-pressed="true"] {
+  background: #e5f4ec;
+  border-color: #297662;
+  color: #156a58;
+}
+.qx-people button span {
+  font-size: 18px;
+  color: #193d35;
+  font-weight: 600;
+}
+.qx-tools,
+.qx-round {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.qx-tools .ant-btn {
+  border-color: #d6e5de;
+  color: #195747;
+  font-size: 15px;
+}
+.qx-tools .ant-btn:last-child {
+  background: #e9f5ef;
+  border-color: transparent;
+}
+.qx-round {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ant-drawer .qx-round {
+  justify-content: flex-start;
+  margin-top: 22px;
+}
+.qx-time {
+  font-size: 24px;
+  margin: 24px 0;
+  font-weight: 600;
+  color: #174b42;
+}
+.qx-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.qx-times button {
+  height: 46px;
+}
+.app-shell .desktop-sidebar {
+  background: #fff;
+  overflow-y: auto;
+}
+.app-shell .topbar .profile-button {
+  padding: 6px 8px;
+}
+.app-shell .main-content {
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+}
+.app-shell .nav-group,
+.mobile-menu .nav-group {
+  margin-top: 16px;
+}
+.app-shell .nav-item,
+.mobile-menu .nav-item {
+  font-size: 15px;
+}
+.app-shell .nav-group + .nav-group {
+  border-top: 1px solid #e7ebe6;
+  padding-top: 16px;
+}
+@media (max-width: 950px) {
+  .qx-quick a {
+    font-size: 16px;
+    padding: 18px;
+    gap: 11px;
+  }
+  .qx-quick .anticon {
+    font-size: 21px;
+    padding: 10px;
+  }
+  .qx-role {
+    display: none !important;
+  }
+}
+@media (max-width: 710px) {
+  .qx-entry {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .qx-cover {
+    gap: 24px;
+    padding: 26px 24px;
+  }
+  .qx-cover h1 {
+    font-size: 25px;
+    margin: 0;
+  }
+  .qx-cover:after {
+    inset: 0;
+    width: 100%;
+    mask-image: linear-gradient(to right, transparent 22%, #000 88%);
+  }
+  .qx-wordmark {
+    font-size: 22px;
+  }
+  .qx-login {
+    align-items: start;
+    padding-top: 38px;
+  }
+  .qx-login h2 {
+    font-size: 24px;
+    margin-bottom: 24px;
+  }
+  .qx-hero {
+    gap: 24px;
+    min-height: 188px;
+    padding: 23px;
+  }
+  .qx-hero h1 {
+    font-size: 23px;
+    text-shadow: 0 1px 8px #16443988;
+  }
+  .qx-hero:after {
+    left: 0;
+    mask-image: linear-gradient(to right, transparent 0%, #000 88%);
+  }
+  .qx-hero a {
+    font-size: 15px;
+    padding: 11px 14px;
+  }
+  .qx-home {
+    gap: 14px;
+  }
+  .qx-quick {
+    gap: 8px;
+  }
+  .qx-quick a {
+    flex-direction: column;
+    padding: 15px 3px;
+    gap: 9px;
+    font-size: 15px;
+  }
+  .qx-quick .anticon {
+    font-size: 19px;
+    padding: 9px;
+    border-radius: 10px;
+  }
+  .qx-date {
+    display: none !important;
+  }
+  .qx-tools,
+  .app-shell .topbar-right {
+    gap: 5px;
+  }
+  .qx-tools .ant-btn {
+    font-size: 14px;
+    padding: 6px 9px;
+    gap: 5px;
+  }
+  .app-shell .topbar {
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .app-shell .topbar .profile-button {
+    padding: 4px;
+  }
+  .qx-round {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .qx-round .ant-btn {
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .qx-times {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  }
+  .qx-times button {
+    font-size: 14px;
+    padding: 4px;
+  }
+}
+.qx-qualification {
+  margin-bottom: 16px;
+}
+.qx-denied {
+  margin-top: 16px;
+}
+.app-shell .topbar-right .profile-button,
+.app-shell .topbar-right .notification-link {
+  font-size: 18px;
+}
+@media (max-width: 710px) {
+  .qx-hero::after {
+    mask-image: linear-gradient(to right, transparent 12%, #0006 52%, #000 91%);
+  }
+}

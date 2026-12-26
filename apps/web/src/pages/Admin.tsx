@@ -3,7 +3,8 @@ import {
   Alert,
   App,
   Button,
-  Checkbox,
+  Dropdown,
+  Popover,
   DatePicker,
   Descriptions,
   Drawer,
@@ -24,10 +25,21 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
+  MoreOutlined,
 } from "@ant-design/icons";
-import { api, items, query } from "../services/api";
-import { AccessEditor, responsibility } from "./AdminAccess";
-import { can, roleLabel, permissionLabel } from "../access";
+import { ApiError, api, items, query } from "../services/api";
+import {
+  AccessEditor,
+  RoleList,
+  PreviewPane,
+  studentQualification,
+  useGrantTarget,
+} from "./AdminAccess";
+import { AuthorizationTabs } from "./AdminRoles";
+import { useCourse } from "../course";
+import { history, useLocation } from "umi";
+export { Roles } from "./AdminRoles";
+import { can } from "../access";
 import { useSession } from "../services/session";
 import {
   PageHeading,
@@ -46,14 +58,105 @@ import type { RecordData, Page, Room } from "../services/types";
 export function Users() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [binding, setBinding] = useState<RecordData>();
+  const [binding, setBinding] = useState<{
+    target: RecordData;
+    quick?: boolean;
+  }>();
+  const [canContinue, setCanContinue] = useState(false);
+  const { active, people, switchTo } = useCourse();
   const { user } = useSession();
+  const { search: params } = useLocation();
+  const targetId = useGrantTarget();
+  const preview =
+    new URLSearchParams(params).has("preview") && can(user, "role:manage");
   const users = useData<Page<RecordData>>(
-    `/users?${query({ q: search, page, size: 20 })}`
+    "/users?" +
+      query({
+        q: targetId || (preview ? "" : search),
+        page: targetId || preview ? 1 : page,
+        size: 20,
+      })
   );
-  const roles = useData<any>(can(user, "role:manage") ? "/roles?size=100" : null);
-  const departments = useData<any>("/departments?size=100");
+  const roles = useData<Page<RecordData>>(
+    can(user, "role:manage") ? "/roles" : null
+  );
+  const departments = useData<Page<RecordData>>("/departments?size=100");
+  const allRoles = items<RecordData>(roles.data);
+  const rows = items<RecordData>(users.data);
   const action = useAction(() => users.reload());
+  const refresh = () => {
+    users.reload();
+    roles.reload();
+    departments.reload();
+  };
+  const ready =
+    !!roles.data &&
+    !!departments.data &&
+    !roles.loading &&
+    !departments.loading;
+  const student = people.find((p) => p.code === "STUDENT");
+  const showQualification = active && rows.find((r) => r.id === student?.id);
+  const onSaved = (apply: boolean) => {
+    if (binding?.target.id === student?.id) setCanContinue(apply);
+    setBinding(undefined);
+    refresh();
+  };
+  const previewUser = (p: RecordData) =>
+    history.push("/admin/users?preview=" + p.id);
+  const accountMenu = (r: RecordData) => (
+    <Dropdown
+      trigger={["click"]}
+      menu={{
+        items: [
+          { key: "edit", label: "编辑账号", onClick: () => edit(r) },
+          {
+            key: "reset",
+            label: "重置密码",
+            onClick: () =>
+              action.open({
+                title: "重置密码",
+                path: "/users/" + r.id + "/reset-password",
+                body: { expectedVersion: r.version },
+                fields: [
+                  {
+                    name: "newPassword",
+                    label: "新密码",
+                    type: "password",
+                    required: true,
+                    help: "12–64 个字符，重置后原会话全部失效。",
+                  },
+                ],
+              }),
+          },
+          {
+            key: "toggle",
+            danger: r.enabled,
+            label: r.enabled ? "停用账号" : "启用账号",
+            onClick: () =>
+              action.open({
+                title: r.enabled ? "停用账号" : "启用账号",
+                path: "/users/" + r.id,
+                method: "PATCH",
+                danger: r.enabled,
+                body: { enabled: !r.enabled, expectedVersion: r.version },
+                description: (
+                  <p>
+                    {r.displayName}
+                    {r.enabled ? " 将立即退出登录。" : " 将可以重新登录。"}
+                  </p>
+                ),
+              }),
+          },
+        ],
+      }}
+    >
+      <Button
+        type="text"
+        aria-label={"管理账号 " + r.username}
+        icon={<MoreOutlined />}
+      />
+    </Dropdown>
+  );
   const fields = (edit = false) => [
     ...(!edit
       ? [
@@ -94,14 +197,14 @@ export function Users() {
   return (
     <>
       <PageHeading
-        eyebrow="ACCESS MANAGEMENT"
+        eyebrow=""
         title="账号与授权"
-        description="先创建账号，再设置这个人能做什么、负责哪些教室或院系。"
+        description=""
         action={
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            disabled={departments.loading || !!departments.error}
+            disabled={!departments.data || !!departments.error}
             onClick={() =>
               action.open({
                 title: "创建账号",
@@ -114,285 +217,167 @@ export function Users() {
           </Button>
         }
       />
-      <div className="list-toolbar">
-        <Input.Search
-          aria-label="搜索账号或姓名"
-          placeholder="搜索账号或姓名…"
-          allowClear
-          onSearch={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          style={{ maxWidth: 320 }}
-        />
-        <Button onClick={users.reload} icon={<ReloadOutlined />}>
-          刷新
-        </Button>
-      </div>
-      <Failure error={users.error} onRetry={users.reload} />
-      <Failure error={departments.error} onRetry={departments.reload} />
-      <Failure error={roles.error} onRetry={roles.reload} />
-      <div className="panel table-panel">
-        <Table
-          rowKey="id"
-          dataSource={items(users.data)}
-          loading={users.loading}
-          pagination={false}
-          scroll={{ x: 900 }}
-          columns={[
-            {
-              title: "姓名 / 账号",
-              render: (_, r) => (
-                <>
-                  <strong>{r.displayName}</strong>
-                  <div className="muted">{r.username}</div>
-                </>
-              ),
-            },
-            { title: "邮箱", dataIndex: "email" },
-            {
-              title: "院系",
-              render: (_, r) =>
-                r.departmentName ||
-                items(departments.data).find((d) => d.id === r.departmentId)
-                  ?.name,
-            },
-            {
-              title: "状态",
-              dataIndex: "enabled",
-              render: (v) => (
-                <Tag color={v ? "success" : "default"}>
-                  {v ? "启用" : "已停用"}
-                </Tag>
-              ),
-            },
-            {
-              title: "管理",
-              render: (_, r) => (
-                <Space wrap>
-                  <Button size="small" onClick={() => edit(r)}>
-                    编辑
-                  </Button>
-                  {can(user, "role:manage") && <Button size="small"
-                    disabled={roles.loading || !!roles.error || departments.loading || !!departments.error}
-                    onClick={() => setBinding(r)}>
-                    设置职责
-                  </Button>}
-                  <Button
-                    size="small"
-                    onClick={() =>
-                      action.open({
-                        title: "重置密码",
-                        path: `/users/${r.id}/reset-password`,
-                        body: { expectedVersion: r.version },
-                        fields: [
-                          {
-                            name: "newPassword",
-                            label: "新密码",
-                            type: "password",
-                            required: true,
-                            help: "12–64 个字符。重置后原会话全部失效。",
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    重置密码
-                  </Button>
-                  <Button
-                    size="small"
-                    danger={r.enabled}
-                    onClick={() =>
-                      action.open({
-                        title: r.enabled ? "停用账号" : "启用账号",
-                        path: `/users/${r.id}`,
-                        method: "PATCH",
-                        body: {
-                          enabled: !r.enabled,
-                          expectedVersion: r.version,
-                        },
-                        danger: r.enabled,
-                        description: (
-                          <p>
-                            {r.enabled
-                              ? "停用立即使该账号的会话失效。已有历史仍会保留。"
-                              : "该账号将可以重新登录。"}
-                          </p>
-                        ),
-                      })
-                    }
-                  >
-                    {r.enabled ? "停用" : "启用"}
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </div>
-      <Pagination
-        className="pagination"
-        current={page}
-        pageSize={20}
-        total={users.data?.total || 0}
-        onChange={setPage}
-        hideOnSinglePage
-        showSizeChanger={false}
+      <AuthorizationTabs
+        active={preview ? "/admin/users?preview=" : "/admin/users"}
       />
-      {binding && <AccessEditor target={binding} roles={items(roles.data)}
-        departments={items(departments.data)} onClose={() => setBinding(undefined)}
-        onSaved={() => { setBinding(undefined); users.reload(); }} />}
-      {action.dialog}
-    </>
-  );
-}
-
-export function Roles() {
-  const roles = useData<any>("/roles?size=100");
-  const permissions = useData<any>("/permissions");
-  const [role, setRole] = useState<RecordData>();
-  const [codes, setCodes] = useState<string[]>([]);
-  const [error, setError] = useState<Error>();
-  const [busy, setBusy] = useState(false);
-  const [key, setKey] = useState(crypto.randomUUID());
-  const action = useAction(() => roles.reload());
-  const { message } = App.useApp();
-  const save = async () => {
-    if (!role) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await api(`/roles/${role.id}/permissions`, {
-        method: "PUT",
-        body: { permissionCodes: codes, expectedVersion: role.version },
-        key,
-      });
-      setRole(undefined);
-      roles.reload();
-      message.success("角色权限已保存");
-    } catch (e) {
-      setError(e as Error);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <PageHeading
-        eyebrow="ROLES & PERMISSIONS"
-        title="角色与职责"
-        description="角色是一组工作权限。配置后，到“账号与授权”把职责分配给具体人员，并选择负责对象。"
-        action={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() =>
-              action.open({
-                title: "新建角色",
-                path: "/roles",
-                fields: [
-                  { name: "code", label: "角色编码", required: true, max: 64, help: "用于区分角色的固定代号，例如 LIBRARY_OPERATOR；日常操作显示下面的中文名称。" },
-                  { name: "name", label: "角色名称", required: true, max: 100 },
-                ],
-              })
-            }
-          >
-            新建角色
-          </Button>
-        }
+      <Failure
+        error={users.error || roles.error || departments.error}
+        onRetry={refresh}
       />
-      <Failure error={roles.error} onRetry={roles.reload} />
-      <div className="panel table-panel">
-        <Table
-          rowKey="id"
-          dataSource={items(roles.data)}
-          loading={roles.loading}
-          pagination={false}
-          scroll={{ x: 600 }}
-          columns={[
-            { title: "角色", render: (_, r) => <><strong>{roleLabel(r)}</strong><p className="muted">{responsibility(r)}</p></> },
-            { title: "编码", dataIndex: "code" },
-            {
-              title: "权限数量",
-              render: (_, r) =>
-                (r.permissionCodes || r.permissions || []).length,
-            },
-            {
-              title: "操作",
-              render: (_, r) => (
-                <Space>
-                  <Button
-                    onClick={() => {
-                      setRole(r);
-                      setCodes(
-                        (r.permissionCodes || r.permissions || []).map(
-                          (p: any) => (typeof p === "string" ? p : p.code)
-                        )
-                      );
-                      setError(undefined);
-                      setKey(crypto.randomUUID());
-                    }}
-                  >
-                    配置权限
-                  </Button>
-                  <Button
-                    danger
-                    onClick={() =>
-                      action.open({
-                        title: "停用角色",
-                        path: `/roles/${r.id}`,
-                        method: "DELETE",
-                        body: { expectedVersion: r.version },
-                        danger: true,
-                        description: (
-                          <p>仍有用户关联的角色以及系统关键角色不能停用。</p>
-                        ),
-                      })
+      {preview ? (
+        <PreviewPane
+          people={rows}
+          roles={allRoles}
+          edit={(target) => setBinding({ target })}
+        />
+      ) : (
+        <>
+          {targetId ? (
+            <div className="list-toolbar">
+              <Button onClick={() => history.push("/admin/users")}>
+                全部人员
+              </Button>
+            </div>
+          ) : (
+            <div className="list-toolbar">
+              <Input.Search
+                aria-label="搜索账号或姓名"
+                placeholder="搜索账号或姓名"
+                allowClear
+                onSearch={(v) => {
+                  setSearch(v);
+                  setPage(1);
+                }}
+                style={{ maxWidth: 360 }}
+              />
+              <Button onClick={refresh} icon={<ReloadOutlined />}>
+                刷新
+              </Button>
+              {showQualification && can(user, "role:manage") && (
+                <Button
+                  icon={<PlusOutlined />}
+                  onClick={() => history.push("/admin/roles?grant=STUDENT")}
+                >
+                  新建统计角色
+                </Button>
+              )}
+            </div>
+          )}
+          {canContinue && showQualification && (
+            <div className="qx-next">
+              <strong>
+                {showQualification.displayName} 已获得整室申请资格
+              </strong>
+              <Button
+                type="primary"
+                onClick={() => switchTo("STUDENT", "/applications")}
+              >
+                切回学生申请教室
+              </Button>
+            </div>
+          )}
+          <div className="panel table-panel qx-grid">
+            <Table<RecordData>
+              rowKey="id"
+              dataSource={rows}
+              loading={users.loading}
+              pagination={false}
+              columns={[
+                {
+                  title: "姓名 / 账号",
+                  render: (_, r) => (
+                    <div className="qx-who">
+                      <strong>{r.displayName}</strong>
+                      <span>{r.username}</span>
+                      {!r.enabled && <Tag>已停用</Tag>}
+                    </div>
+                  ),
+                },
+                {
+                  title: "院系",
+                  responsive: ["lg"],
+                  render: (_, r) =>
+                    r.departmentName ||
+                    items(departments.data).find((d) => d.id === r.departmentId)
+                      ?.name,
+                },
+                can(user, "role:manage")
+                  ? {
+                      title: "职责与范围",
+                      render: (_, r) => (
+                        <RoleList person={r} roles={allRoles} />
+                      ),
                     }
-                  >
-                    停用
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </div>
-      <Modal
-        zIndex={1200}
-        forceRender
-        title={`配置权限 · ${roleLabel(role)}`}
-        open={!!role}
-        onCancel={() => setRole(undefined)}
-        onOk={save}
-        confirmLoading={busy}
-        okText="保存角色权限"
-        cancelText="取消"
-        okButtonProps={{ disabled: permissions.loading || !!permissions.error }}
-        width={720}
-      >
-        <Failure error={error || permissions.error} />
-        <p className="muted">
-          勾选这个角色需要完成的工作。修改会影响所有使用该角色的人员，他们需要重新登录。负责哪些教室或院系，在用户的“设置职责”中单独指定。
-        </p>
-        <Checkbox.Group
-          className="permission-grid"
-          value={codes}
-          onChange={(v) => {
-            setCodes(v as string[]);
-            setKey(crypto.randomUUID());
+                  : { title: "邮箱", dataIndex: "email" },
+                {
+                  title: "操作",
+                  render: (_, r) => {
+                    const quick = studentQualification(r, allRoles);
+                    return (
+                      <div className="qx-actions">
+                        {can(user, "role:manage") && (
+                          <>
+                            {quick && (
+                              <Button
+                                type={quick.has ? "default" : "primary"}
+                                disabled={!ready}
+                                onClick={() =>
+                                  setBinding({ target: r, quick: true })
+                                }
+                              >
+                                {quick.has
+                                  ? "撤销申请资格"
+                                  : "开通整室申请资格"}
+                              </Button>
+                            )}
+                            <Button
+                              disabled={!ready}
+                              onClick={() => setBinding({ target: r })}
+                            >
+                              设置职责
+                            </Button>
+                            <Button
+                              type="text"
+                              disabled={!ready}
+                              onClick={() => previewUser(r)}
+                            >
+                              预览权限
+                            </Button>
+                          </>
+                        )}
+                        {accountMenu(r)}
+                      </div>
+                    );
+                  },
+                },
+              ]}
+            />
+          </div>
+          {!targetId && (
+            <Pagination
+              className="pagination"
+              current={page}
+              pageSize={20}
+              total={users.data?.total || 0}
+              onChange={setPage}
+              hideOnSinglePage
+              showSizeChanger={false}
+            />
+          )}
+        </>
+      )}
+      {binding && (
+        <AccessEditor
+          {...binding}
+          roles={allRoles}
+          departments={items(departments.data)}
+          onClose={() => {
+            setBinding(undefined);
+            refresh();
           }}
-          options={items(permissions.data).map((p) => ({
-            value: typeof p === "string" ? p : p.code,
-            label: (
-              <span>
-                <strong>{permissionLabel(p)}</strong>
-
-              </span>
-            ),
-          }))}
+          onSaved={onSaved}
         />
-      </Modal>
+      )}
       {action.dialog}
     </>
   );
@@ -523,7 +508,9 @@ export function Spaces() {
   const [rulesError, setRulesError] = useState<Error>();
   const [rulesKey, setRulesKey] = useState(crypto.randomUUID());
   const [roomPage, setRoomPage] = useState(1);
-  const rooms = useData<Page<Room>>(canManageRooms ? "/rooms?page=" + roomPage + "&size=20" : null);
+  const rooms = useData<Page<Room>>(
+    canManageRooms ? "/rooms?page=" + roomPage + "&size=20" : null
+  );
   const buildings = useData<any>("/buildings?size=100");
   const departments = useData<any>("/departments?size=100");
   const seats = useData<any>(room ? `/rooms/${room.id}/seats?size=100` : null);
@@ -565,18 +552,18 @@ export function Spaces() {
   };
   return (
     <>
-      <PageHeading
-        eyebrow="SPACE MANAGEMENT"
-        title="教室与座位"
-        description={canManageRooms ? "选择教室后管理座位与开放时间。新教室需添加座位并设置开放时间，才能供师生预约。" : "维护院系、校区和楼宇。教室与座位由获授权的教室管理员维护。"}
-      />
+      <PageHeading eyebrow="" title="教室与座位" description="" />
       <Tabs
         activeKey={tab}
         onChange={setTab}
         items={[
           ...(canManageRooms ? [{ key: "rooms", label: "教室与座位" }] : []),
           ...(can(user, "user:manage")
-            ? [{ key: "departments", label: "院系" }, { key: "campuses", label: "校区" }, { key: "buildings", label: "楼宇" }]
+            ? [
+                { key: "departments", label: "院系" },
+                { key: "campuses", label: "校区" },
+                { key: "buildings", label: "楼宇" },
+              ]
             : []),
         ]}
       />
@@ -590,7 +577,12 @@ export function Spaces() {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              disabled={buildings.loading || departments.loading || !!buildings.error || !!departments.error}
+              disabled={
+                buildings.loading ||
+                departments.loading ||
+                !!buildings.error ||
+                !!departments.error
+              }
               onClick={() =>
                 action.open({
                   title: "添加教室",
@@ -690,9 +682,15 @@ export function Spaces() {
               ]}
             />
           </div>
-          <Pagination className="pagination" current={roomPage} pageSize={20}
-            total={rooms.data?.total || 0} onChange={setRoomPage}
-            hideOnSinglePage showSizeChanger={false} />
+          <Pagination
+            className="pagination"
+            current={roomPage}
+            pageSize={20}
+            total={rooms.data?.total || 0}
+            onChange={setRoomPage}
+            hideOnSinglePage
+            showSizeChanger={false}
+          />
         </>
       )}
       <Drawer
@@ -702,7 +700,16 @@ export function Spaces() {
         size={700}
       >
         <Failure error={detail.error} onRetry={detail.reload} />
-        <p className="muted">教室启用、至少一个座位启用且设置开放时间后，符合院系要求的师生才可以预约。</p>
+        {detail.data &&
+          ((!items(seats.data).some((s) => s.enabled) && seats.data) ||
+            !detail.data.openingRules?.length) && (
+            <Alert
+              type="warning"
+              showIcon
+              title="开放预约前，请设置开放时间并启用座位"
+              className="mb-20"
+            />
+          )}
         <Space wrap className="mb-20">
           <Button
             onClick={() =>
@@ -727,7 +734,8 @@ export function Spaces() {
           >
             编辑名称
           </Button>
-          <Button disabled={detail.loading || !!detail.error}
+          <Button
+            disabled={detail.loading || !!detail.error}
             onClick={() => {
               setRulesOpen(true);
               setRulesError(undefined);
@@ -872,9 +880,6 @@ export function Spaces() {
             刷新
           </Button>
         </div>
-        <p className="muted">
-          只读查看个人预约、整室申请与维修封禁的生效和释放记录。
-        </p>
         <Failure error={claims.error} onRetry={claims.reload} />
         <Table
           rowKey="id"
@@ -936,12 +941,6 @@ export function Spaces() {
         okText="保存"
         cancelText="取消"
       >
-        <Alert
-          className="mb-20"
-          type="info"
-          title="每项为一个连续开放区间"
-          description="可为同一天添加多个不重叠区间。已有未来有效占用时不能修改。跨午夜请拆分到两天。"
-        />
         <Failure error={rulesError} />
         <Form
           layout="vertical"
@@ -1025,11 +1024,7 @@ export function Config() {
   const action = useAction(config.reload);
   return (
     <>
-      <PageHeading
-        eyebrow="SYSTEM PREFERENCES"
-        title="系统参数"
-        description="调整预约时长。新参数仅作用于后续创建的业务。"
-      />
+      <PageHeading eyebrow="" title="系统参数" description="" />
       <Failure error={config.error} onRetry={config.reload} />
       <LoadingBlock loading={config.loading}>
         <div className="settings-grid">
@@ -1049,7 +1044,6 @@ export function Config() {
                 {c.value ?? c.valueJson}
                 <small>小时</small>
               </div>
-              <p>允许 1–12 小时，已有预约不受影响。</p>
               <Button
                 onClick={() =>
                   action.open({
@@ -1092,28 +1086,55 @@ export function Config() {
 }
 
 export function Statistics() {
-  const [dates, setDates] = useState<any>([
-    shanghai().startOf("month"),
-    shanghai(),
-  ]);
-  const [roomId, setRoomId] = useState<string>();
-  const rooms = useData<any>("/rooms?size=100");
-  const dateCount = dates[1].startOf("day").diff(dates[0].startOf("day"), "day") + 1;
-  const validDates = dateCount > 0 && dateCount <= 31;
+  const { active, time, people, switchTo } = useCourse();
+  const { user } = useSession();
+  const { search } = useLocation();
+  const proposedRoom = new URLSearchParams(search).get("roomId") || undefined;
+  const [dates, setDates] = useState<any>(() => {
+    const today = active && time ? shanghai(time) : shanghai();
+    return [today.startOf("month"), today];
+  });
+  const [roomId, setRoomId] = useState<string | undefined>(proposedRoom);
+  const rooms = useData<Page<Room>>("/rooms?size=100");
+  const options = items<Room>(rooms.data).map((r) => ({
+    value: r.id,
+    label: r.name,
+  }));
+  if (roomId && !options.some((o) => o.value === roomId))
+    options.push({ value: roomId, label: "指定教室" });
+  const days = dates[1].startOf("day").diff(dates[0].startOf("day"), "day") + 1;
+  const validDates = days > 0 && days <= 31;
   const data = useData<any>(
-    validDates ? `/statistics/usage?${query({
-      fromDate: dates[0].format("YYYY-MM-DD"),
-      toDate: dates[1].format("YYYY-MM-DD"),
-      roomId,
-    })}` : null
+    validDates
+      ? "/statistics/usage?" +
+          query({
+            fromDate: dates[0].format("YYYY-MM-DD"),
+            toDate: dates[1].format("YYYY-MM-DD"),
+            roomId,
+          })
+      : null
   );
-  const d = validDates ? data.data : undefined;
+  const denied = data.error instanceof ApiError && data.error.status === 403;
+  const d = data.data;
   return (
     <>
       <PageHeading
-        eyebrow="SPACE INSIGHTS"
+        eyebrow=""
         title="使用统计"
-        description="选择日期和教室，查看预约量、签到情况与座位使用时长。仅统计你负责的教室。"
+        description=""
+        action={
+          active &&
+          user &&
+          people.some((p) => p.code === "SYSTEM_ADMIN") && (
+            <Button
+              onClick={() =>
+                switchTo("SYSTEM_ADMIN", "/admin/users?preview=" + user.userId)
+              }
+            >
+              返回管理员检查授权
+            </Button>
+          )
+        }
       />
       <div className="list-toolbar">
         <DatePicker.RangePicker
@@ -1122,93 +1143,160 @@ export function Statistics() {
           allowClear={false}
           onChange={(v) => v && setDates(v)}
         />
-        <Select
-          aria-label="统计教室"
-          showSearch={{ optionFilterProp: "label" }}
-          placeholder="全部负责教室"
-          allowClear
-          value={roomId}
-          onChange={setRoomId}
-          options={items(rooms.data).map((r) => ({
-            value: r.id,
-            label: r.name,
-          }))}
-        />
+        {options.length <= 4 ? (
+          <div className="qx-actions">
+            {[{ value: undefined, label: "全部负责教室" }, ...options].map(
+              (o) => (
+                <Button
+                  key={o.value || "all"}
+                  type={o.value === roomId ? "primary" : "default"}
+                  onClick={() => setRoomId(o.value)}
+                >
+                  {o.label}
+                </Button>
+              )
+            )}
+          </div>
+        ) : (
+          <Select
+            aria-label="统计教室"
+            showSearch={{ optionFilterProp: "label" }}
+            placeholder="全部负责教室"
+            allowClear
+            value={roomId}
+            onChange={setRoomId}
+            options={options}
+          />
+        )}
         <Button icon={<ReloadOutlined />} onClick={data.reload}>
           刷新
         </Button>
       </div>
-      <Alert
-        className="mb-20"
-        type="info"
-        showIcon
-        title="预约 / 签到记录指标"
-        description="统计按中国标准时间的自然日计算，单次查询最多 31 天。此数据不代表实际人员在场率。"
-      />
-      {!validDates && <Alert className="mb-20" type="warning" showIcon title="请选择最多 31 天的日期范围" description="缩短结束日期后会自动重新查询。" />}
-      <Failure error={data.error || rooms.error} onRetry={() => { data.reload(); rooms.reload(); }} />
-      <LoadingBlock loading={data.loading}>
-        <div className="metric-grid">
-          {[
-            { label: "预约总数", value: d?.reservationCount, unit: "次" },
-            {
-              label: "签到率",
-              value:
-                d?.checkinRate == null
-                  ? "无数据"
-                  : `${(d.checkinRate * 100).toFixed(1)}%`,
-              unit: "",
-            },
-            {
-              label: "预约座位时长",
-              value: d?.reservedSeatHours,
-              unit: "小时",
-            },
-            { label: "取消预约", value: d?.cancelledCount, unit: "次" },
-            { label: "未签到", value: d?.noShowCount, unit: "次" },
-          ].map((m) => (
-            <div className="panel metric" key={m.label}>
-              <span>{m.label}</span>
-              <strong>
-                {m.value ?? "—"} <small>{m.unit}</small>
-              </strong>
-            </div>
-          ))}
-        </div>
-      </LoadingBlock>
-      <section className="panel metric-explanation">
-        <h3>如何理解这些数字</h3>
-        <p>
-          签到率仅统计已经到达签到截止时刻、且未取消的预约。维修前已签到的中断记录仍计入签到；维修导致的未签到取消不计入。
-        </p>
-        <p>
-          座位小时计算有效预约时段与查询日期的交集；维修中断只计算中断前的时长。
-        </p>
-      </section>
+      {!validDates && (
+        <Alert type="warning" title="请选择最多 31 天的日期范围" showIcon />
+      )}
+      {denied ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            "无权查看" +
+            (options.find((o) => o.value === roomId)?.label || "该教室") +
+            "的使用统计"
+          }
+          action={
+            <Button onClick={() => setRoomId(undefined)}>查看负责教室</Button>
+          }
+        />
+      ) : (
+        <Failure
+          error={data.error || rooms.error}
+          onRetry={() => {
+            data.reload();
+            rooms.reload();
+          }}
+        />
+      )}
+      {validDates && !data.error && (
+        <LoadingBlock loading={data.loading}>
+          <div className="section-line">
+            <h3>预约 / 签到记录指标</h3>
+            <Popover
+              trigger="click"
+              title="统计口径"
+              content={
+                <div className="qx-help">
+                  <p>
+                    按上海时间的自然日统计，在所选日期内开始的预约计入总数。
+                  </p>
+                  <p>
+                    签到率只统计到达签到截止时刻且未取消的预约，包含签到后因维修中断的记录。
+                  </p>
+                  <p>
+                    座位时长取有效预约与统计日期的交集。维修中断只计中断前的时长，取消和未签到不计。
+                  </p>
+                </div>
+              }
+            >
+              <Button type="text">统计口径</Button>
+            </Popover>
+          </div>
+          <div className="metric-grid">
+            {[
+              { label: "预约总数", value: d?.reservationCount },
+              {
+                label: "签到率",
+                value:
+                  d?.checkinRate == null
+                    ? "无数据"
+                    : (d.checkinRate * 100).toFixed(1) + "%",
+              },
+              { label: "预约座位时长（小时）", value: d?.reservedSeatHours },
+              { label: "取消预约", value: d?.cancelledCount },
+              { label: "未签到", value: d?.noShowCount },
+            ].map((m) => (
+              <div className="panel metric" key={m.label}>
+                <span>{m.label}</span>
+                <strong>{m.value ?? "—"}</strong>
+              </div>
+            ))}
+          </div>
+        </LoadingBlock>
+      )}
     </>
   );
 }
 
 const auditActions: Record<string, string> = {
-  USER_CREATED: "创建账号", USER_UPDATED: "修改账号资料", PASSWORD_RESET: "重置密码",
-  USER_ROLE_BINDINGS_CHANGED: "调整人员职责与负责对象",
-  ROLE_CREATED: "创建角色", ROLE_DISABLED: "停用角色", ROLE_PERMISSIONS_CHANGED: "调整角色权限",
-  MASTER_CREATED: "添加基础资料", MASTER_UPDATED: "修改基础资料", OPENING_RULES_UPDATED: "调整开放时间",
-  CONFIG_UPDATED: "调整系统参数", RESOURCE_DISABLED: "停用资源",
-  RESERVATION_CREATED: "创建座位预约", RESERVATION_CANCELLED: "取消座位预约",
-  RESERVATION_CHECKED_IN: "完成签到", RESERVATION_COMPLETED: "预约结束", RESERVATION_NO_SHOW: "记录未按时签到",
-  APPLICATION_CREATED: "提交教室申请", APPLICATION_APPROVE: "通过教室审批",
-  APPLICATION_REJECT: "驳回教室申请", APPLICATION_CANCELLED: "取消教室申请",
-  APPLICATION_EXPIRED: "教室申请过期", RESOURCE_CLAIMED: "占用教室或座位", RESOURCE_RELEASED: "释放资源占用",
-  REPAIR_SUBMITTED: "提交报修", REPAIR_ASSIGN: "派发维修任务", REPAIR_START: "开始维修",
-  REPAIR_COMPLETE: "提交维修完工", REPAIR_ACCEPT: "提交验收结果", REPAIR_CANCEL: "取消报修",
-  REPAIR_RATE: "评价维修", REPAIR_RETRY_SYNC: "重试教室状态更新",
-  RESOURCE_BLOCK_CONFIRMED: "确认暂停教室使用", RESOURCE_RELEASE_CONFIRMED: "确认恢复教室使用",
-  LOGIN_SUCCESS: "登录成功", LOGIN_FAILURE: "登录失败", LOGOUT: "退出登录",
+  USER_CREATED: "创建账号",
+  USER_UPDATED: "修改账号资料",
+  PASSWORD_RESET: "重置密码",
+  USER_ROLE_BINDINGS_CHANGED: "调整人员授权",
+  ROLE_CREATED: "创建角色",
+  ROLE_DISABLED: "停用角色",
+  ROLE_PERMISSIONS_CHANGED: "调整角色权限",
+  MASTER_CREATED: "添加基础资料",
+  MASTER_UPDATED: "修改基础资料",
+  OPENING_RULES_UPDATED: "调整开放时间",
+  CONFIG_UPDATED: "调整系统参数",
+  RESOURCE_DISABLED: "停用资源",
+  RESERVATION_CREATED: "创建座位预约",
+  RESERVATION_CANCELLED: "取消座位预约",
+  RESERVATION_CHECKED_IN: "完成签到",
+  RESERVATION_COMPLETED: "预约结束",
+  RESERVATION_NO_SHOW: "记录未按时签到",
+  APPLICATION_CREATED: "提交教室申请",
+  APPLICATION_APPROVE: "通过教室审批",
+  APPLICATION_REJECT: "驳回教室申请",
+  APPLICATION_CANCELLED: "取消教室申请",
+  APPLICATION_EXPIRED: "教室申请过期",
+  RESOURCE_CLAIMED: "占用教室或座位",
+  RESOURCE_RELEASED: "释放资源占用",
+  REPAIR_SUBMITTED: "提交报修",
+  REPAIR_ASSIGN: "派发维修任务",
+  REPAIR_START: "开始维修",
+  REPAIR_COMPLETE: "提交维修完工",
+  REPAIR_ACCEPT: "提交验收结果",
+  REPAIR_CANCEL: "取消报修",
+  REPAIR_RATE: "评价维修",
+  REPAIR_RETRY_SYNC: "重试教室状态更新",
+  RESOURCE_BLOCK_CONFIRMED: "确认暂停教室使用",
+  RESOURCE_RELEASE_CONFIRMED: "确认恢复教室使用",
+  LOGIN_SUCCESS: "登录成功",
+  LOGIN_FAILURE: "登录失败",
+  LOGOUT: "退出登录",
 };
 const auditSources: Record<string, string> = {
-  M1: "座位预约", M2: "教室申请", M3: "报修维修", user: "账号", role: "角色",
-  room: "教室", seat: "座位", campus: "校区", building: "楼宇", department: "院系",
+  M1: "座位预约",
+  M2: "教室申请",
+  M3: "报修维修",
+  user: "账号",
+  role: "角色",
+  room: "教室",
+  seat: "座位",
+  campus: "校区",
+  building: "楼宇",
+  department: "院系",
   config: "系统参数",
 };
 
@@ -1225,11 +1313,7 @@ export function Audit() {
   );
   return (
     <>
-      <PageHeading
-        eyebrow="TRACEABLE OPERATIONS"
-        title="操作审计"
-        description="查看谁在何时做了什么。可从预约、申请或报修详情复制编号，追踪该业务的全部操作。"
-      />
+      <PageHeading eyebrow="" title="操作审计" description="" />
       <Tabs
         activeKey={source}
         onChange={(v) => {
@@ -1244,7 +1328,7 @@ export function Audit() {
       <div className="list-toolbar">
         <Input.Search
           aria-label="按完整业务编号查询"
-          placeholder="粘贴从业务详情复制的完整编号…"
+          placeholder="按业务编号查询"
           onSearch={(v) => {
             setObjectId(v);
             setPage(1);
@@ -1266,8 +1350,21 @@ export function Audit() {
           scroll={{ x: 1000 }}
           columns={[
             { title: "时间", dataIndex: "createdAt", render: dateTime },
-            { title: "做了什么", dataIndex: "action", render: (v) => <details><summary>{auditActions[v] || "其他系统操作"}</summary><small>{v}</small></details> },
-            { title: "业务", render: (_, r) => auditSources[r.sourceType || r.objectType] || "系统管理" },
+            {
+              title: "做了什么",
+              dataIndex: "action",
+              render: (v) => (
+                <details>
+                  <summary>{auditActions[v] || "其他系统操作"}</summary>
+                  <small>{v}</small>
+                </details>
+              ),
+            },
+            {
+              title: "业务",
+              render: (_, r) =>
+                auditSources[r.sourceType || r.objectType] || "系统管理",
+            },
             {
               title: "业务编号",
               dataIndex: "objectId",
