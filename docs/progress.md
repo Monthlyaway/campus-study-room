@@ -6,6 +6,8 @@
 
 按 [ADR 0007](adr/0007-merge-deploy.md) 实施 PR 一次验证、合并后直接发布。提交前通过 34 项定向测试及 actionlint。使用 #7 真实记录核对了 rebase 前后文件树、PR 运行和制品摘要，旧版命名的测试清单被拒绝。新流程的完整 CI 与自动部署以本次 PR 和合入后的 Actions 为准。
 
+前端加载（REQ-ENG-02）已在独立容器中用实际 Web 资源测试压缩配置。六个 JS、CSS 文件传输量从约 1.89 MB 降到 0.60 MB，解压后内容一致。静态文件、首页、页面路由、版本与缺失文件的缓存和状态码已经定点核对。公网结果以部署后验证为准。
+
 ## 历史交付记录
 
 [文档首页](README.md) · [39项P0追踪](requirements-traceability.md) · [验收证据](evidence/README.md)

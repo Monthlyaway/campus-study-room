@@ -87,6 +87,10 @@ cd /home/ubuntu/Codes/campus-study-room
 
 证书、反代和首次生产配置就绪后，由首次通过检查并合入 main 的 PR 自动触发发布。成功信号是 published Release、完整部署步骤成功、三应用 digest/commit/release 一致、HTTPS 登录页和 readiness 正常。bootstrap 只建立系统管理员，不授予业务审批资格；正式用户与授权由管理员按[用户管理工作流](../user-guide/workflows.md)配置。备份调度与恢复验证按[运维手册](runbook.md)，不能把成功启动等同数据保护已经通过。
 
+## 网页加载
+
+Web 容器对带内容哈希的 JS、CSS 启用 gzip 和 30 天缓存。首页、前端路由和版本文件要求重新验证，API 不使用静态文件缓存。排查白屏时核对网页引用的实际文件是否返回 200，缺失的脚本应返回 404。维护窗口继续返回 503。
+
 ## IP HTTPS 与续期
 
 codex-lb 没有域名，使用 `49.51.193.169` 的公开受信任 IP 证书。宿主 nginx 负责 TCP 80 的 ACME 验证/HTTPS 跳转和 TCP 443 的 TLS，再反代到回环 `18443`。证书私有状态在 `/home/ubuntu/.local/state/campus-study-room/tls`，不进入源码、镜像或 Actions artifact。配置脚本为 [setup-https.py](../../scripts/setup-https.py)，首次执行需要已安装 nginx、官方 Certbot 5.4.0、可用的免交互 sudo、80/443 已放行和实际维护者邮箱：
