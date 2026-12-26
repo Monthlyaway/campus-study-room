@@ -30,7 +30,7 @@ class RepairWorker {
         try (var held = com.campus.studyroom.security.BusinessClock.hold(service.clock)) {
             if(isPaused())return;
             for(UUID id:service.deadlines.due(service.now(),PageRequest.of(0,100))){if(isPaused())break;try{runDeadline(id);}catch(Exception ex){log.error("event=repair_deadline_failure taskId={} errorCode={}",id,errorCode(ex));}}
-            for(UUID id:service.outbox.due(service.now(),PageRequest.of(0,100))){if(isPaused())break;try{deliver(id);}catch(Exception ex){log.error("event=repair_delivery_failure commandId={} errorCode={}",id,errorCode(ex));}}
+            for(UUID id:service.outbox.due(service.now(),com.campus.studyroom.security.BusinessClock.wall(service.clock),PageRequest.of(0,100))){if(isPaused())break;try{deliver(id);}catch(Exception ex){log.error("event=repair_delivery_failure commandId={} errorCode={}",id,errorCode(ex));}}
         } finally { active.decrementAndGet(); }
     }
     record Delivery(UUID id,UUID orderId,String type,String payload,UUID requestId,UUID leaseOwner){}
