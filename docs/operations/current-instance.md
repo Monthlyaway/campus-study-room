@@ -8,6 +8,16 @@
 
 ## codex-lb 生产快照
 
+### 2026-12-26 课程版
+
+[线上入口](https://49.51.193.169/) 使用[设备授权](classroom.md)。演示者按[单人操作步骤](../user-guide/classroom.md)登录。新版本请以最新成功的部署记录及三个版本接口为准。
+
+- [v0.3.0](https://github.com/Monthlyaway/campus-study-room/releases/tag/v0.3.0) 已在 [51956038754](https://github.com/Monthlyaway/campus-study-room/actions/runs/51956038754) 发布部署。激活前已排空、备份并核对 web、core、repair 都对应 `ebaf693ecabfbe9d3615685dd658c5c66bbc9c4a`。
+- 激活后核对 11 个课程身份、3 间教室、72 个座位、初始预约为零。临时测试浏览器的 11 个身份登录、切换、刷新、375px 座位图和维修会话均通过。未授权登录返回 403，撤销后两个服务均返回 401。线上检查没有创建业务订单。
+- 生产只通过受信浏览器进入本轮。换浏览器或清除站点数据后重新申请。运营凭据、授权编号与密码不写入本页。
+
+### 2026-10-23 旧版快照
+
 以下为 **2026-10-23 v0.2.2 已部署后的核对快照**，不是自动刷新的健康页面。正式 Actions 的 verify/publish/deploy 均成功，公网 HTTPS 首页与三应用版本接口均为 200，11 个课程账号已实际验证登录。备份调度首次安装的 systemd unit 错误已在宿主修正，实际备份、隔离恢复与 42 表内容核对通过；独立桌面/375px 只读 UI 也已通过；资源观测只覆盖文档列明的 12 次样本，生成器修复已通过针对性验证，完整结论以对应 PR Checks 为准。完整运行身份、资产校验及实际边界见 [v0.2.2 发布记录](../evidence/github-production-v0.2.2.md)；旧 [v0.2.1](../evidence/github-production-v0.2.1.md) / [v0.2.0](../evidence/github-production-v0.2.0.md) 失败不改写为成功。
 
 | 项目 | 已核对事实 / 配置位置 |

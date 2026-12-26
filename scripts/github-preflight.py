@@ -15,7 +15,8 @@ def validate(env, event):
             raise RuntimeError('Fork PRs and non-main targets cannot use the production cohost')
         commit = pr.get('head', {}).get('sha', '')
     elif kind in ('push', 'workflow_dispatch'):
-        if ref != 'refs/heads/main' and not ref.startswith('refs/heads/ycy/') and not re.fullmatch(r'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', ref):
+        if not ((kind == 'push' and ref == 'refs/heads/main')
+                or (kind == 'workflow_dispatch' and ref.startswith('refs/heads/ycy/'))):
             raise RuntimeError('Unexpected trusted ref')
         commit = env.get('GITHUB_SHA', '')
     else:

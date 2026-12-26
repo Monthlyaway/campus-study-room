@@ -1,10 +1,16 @@
 # 当前进度与交付状态
 
-2026-12-26 的课程版正在验证。入口、业务服务和权限重构的实测范围见[当前记录](evidence/classroom.md)。下方为既有版本记录。
+## 2026-12-26 课程站点和发布流程（REQ-ENG-05、REQ-ENG-07）
+
+[PR #7](https://github.com/Monthlyaway/campus-study-room/pull/7) 已合并。[课程版发布](https://github.com/Monthlyaway/campus-study-room/actions/runs/51956038754) 四个作业成功，线上三应用版本、激活后登录与设备撤销均已核对。业务写入和权限范围的演练见[课堂验证](evidence/classroom.md)，部署及线上只读检查见[接手卡](operations/current-instance.md)。
+
+按 [ADR 0007](adr/0007-merge-deploy.md) 实施 PR 一次验证、合并后直接发布。提交前通过 34 项定向测试及 actionlint。使用 #7 真实记录核对了 rebase 前后文件树、PR 运行和制品摘要，旧版命名的测试清单被拒绝。新流程的完整 CI 与自动部署以本次 PR 和合入后的 Actions 为准。
+
+## 历史交付记录
 
 [文档首页](README.md) · [39项P0追踪](requirements-traceability.md) · [验收证据](evidence/README.md)
 
-当前最新状态：仓库已公开，main 的 General 分支保护已启用；本次 `ci-gate` 与文档修改仍须通过对应 PR Actions，不提前记为通过。详见本页末尾与 [ADR 0005](adr/0005-public-repository-protection.md)。
+2026-10-23 状态：仓库已公开，main 的 General 分支保护已启用；本次 `ci-gate` 与文档修改仍须通过对应 PR Actions，不提前记为通过。详见本页末尾与 [ADR 0005](adr/0005-public-repository-protection.md)。
 
 生产交付快照：v0.2.2 正式发布并部署，11 个课程账号、独立桌面/375px 只读 UI、实际备份/隔离恢复的 42 表内容核对通过。部署后 12 次资源采样正常，窗口未覆盖 PR CI 负载；备份生成器修复及本轮文档交由 PR Actions 验证。实际结果与首次 unit 安装失败见[发布记录](evidence/github-production-v0.2.2.md)。
 

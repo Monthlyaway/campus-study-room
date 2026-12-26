@@ -1,23 +1,21 @@
-name: Campus CI and release
+name: Campus CI
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: campus-study-room-codex-lb
+  group: campus-study-room-codex-lb-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 jobs:
   verify:
     if: >-
       github.repository == 'Monthlyaway/campus-study-room' &&
       github.actor == 'Monthlyaway' && github.triggering_actor == 'Monthlyaway' &&
-      (github.event_name != 'pull_request' ||
-       (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'ycy/')))
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.head_ref, 'ycy/')) ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ycy/')))
     runs-on: [self-hosted, Linux, X64, campus-study-room]
     timeout-minutes: 120
     env:
@@ -80,65 +78,3 @@ jobs:
           fi
           printf 'Full verification succeeded.\n'
           exit 0
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: verify
-    runs-on: [self-hosted, Linux, X64, campus-study-room]
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      packages: write
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CI: 'true'
-    steps:
-      - name: Check out release commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Download successful verification evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: verified-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: output
-      - name: Publish tested images and GitHub release
-        run: python3 scripts/github-release.py publish
-      - name: Upload release manifests and checksums
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: published-release-${{ github.ref_name }}
-          path: output/github-release/
-          if-no-files-found: error
-          retention-days: 90
-  deploy:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: publish
-    runs-on: [self-hosted, Linux, X64, campus-study-room]
-    timeout-minutes: 30
-    environment:
-      name: production
-      url: https://49.51.193.169
-    permissions:
-      contents: read
-      packages: read
-      actions: read
-      deployments: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CI: 'true'
-    steps:
-      - name: Check out release commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Download immutable published release
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: published-release-${{ github.ref_name }}
-          path: output/github-release
-      - name: Deploy production from immutable release
-        run: python3 scripts/github-release.py deploy output/github-release

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = 'Monthlyaway/campus-study-room'
@@ -122,14 +123,95 @@ def validate_test_evidence(manifest, evidence, manifest_sha, run_id, run_attempt
         raise RuntimeError('Release requires complete matching container/browser evidence from this run')
 
 
-def validate_evidence(manifest, evidence, manifest_sha, env):
-    validate_test_evidence(manifest, evidence, manifest_sha, env.get('GITHUB_RUN_ID'), env.get('GITHUB_RUN_ATTEMPT'))
+def main_identity(env):
+    commit = env.get('GITHUB_SHA', '')
     if (env.get('CI') != 'true' or env.get('GITHUB_ACTIONS') != 'true'
             or env.get('GITHUB_REPOSITORY') != REPOSITORY
-            or env.get('GITHUB_SHA') != manifest['commit']
-            or env.get('GITHUB_REF') != 'refs/tags/' + manifest['releaseId']
-            or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', manifest['releaseId'])):
-        raise RuntimeError('Publishing requires a matching version-tag GitHub Actions run')
+            or env.get('GITHUB_ACTOR') != OWNER or env.get('GITHUB_TRIGGERING_ACTOR') != OWNER
+            or env.get('GITHUB_EVENT_NAME') != 'push' or env.get('GITHUB_REF') != 'refs/heads/main'
+            or not re.fullmatch(r'[0-9a-f]{40}', commit)):
+        raise RuntimeError('Promotion requires a trusted push to main')
+    return commit
+
+
+def check_main(commit):
+    actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if (actual != commit or subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip()
+            or api(f'repos/{REPOSITORY}/commits/main')['sha'] != commit):
+        raise RuntimeError('Promotion requires a clean checkout of the current main tip')
+
+
+def resolve_pr(commit, before, tree):
+    repo = f'repos/{REPOSITORY}'
+    prs = [p for p in api(f'{repo}/commits/{commit}/pulls')
+           if p['merge_commit_sha'] == commit and p['merged_at'] and p['base']['ref'] == 'main']
+    if len(prs) != 1:
+        raise RuntimeError('Expected one merged PR for this main push')
+    pr = prs[0]
+    head = pr['head']['sha']
+    if (not re.fullmatch(r'[0-9a-f]{40}', head)
+            or not re.fullmatch(r'[1-9][0-9]*', str(pr['number']))
+            or not pr['head']['ref'].startswith('ycy/')
+            or pr['head']['repo']['full_name'] != REPOSITORY
+            or pr['base']['repo']['full_name'] != REPOSITORY or pr['base']['sha'] != before
+            or api(f'{repo}/git/commits/{head}')['tree']['sha'] != tree):
+        raise RuntimeError('Merged PR repository, base or source tree differs from the tested candidate')
+
+    # A deleted branch can leave workflow_run.pull_requests empty. Look up the
+    # latest PR run by head SHA and bind it to the original ref and PR number.
+    runs = api(f'{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1')['workflow_runs']
+    if not runs:
+        raise RuntimeError('No PR verification found for this source')
+    run_info = runs[0]
+    if (run_info['event'] != 'pull_request' or run_info['path'] != '.github/workflows/ci.yml'
+            or run_info['head_sha'] != head or run_info['head_branch'] != pr['head']['ref']
+            or run_info['repository']['full_name'] != REPOSITORY or run_info['head_repository']['full_name'] != REPOSITORY
+            or run_info['actor']['login'] != OWNER or run_info['triggering_actor']['login'] != OWNER
+            or run_info['status'] != 'completed' or run_info['conclusion'] != 'success'):
+        raise RuntimeError('Latest PR verification is not a trusted success')
+    run_id, attempt = str(run_info['id']), str(run_info['run_attempt'])
+    path = f'{repo}/actions/runs/{run_id}'
+    jobs = api(f'{path}/attempts/{attempt}/jobs')['jobs']
+    for name in ('verify', 'ci-gate'):
+        selected = [job for job in jobs if job['name'] == name]
+        if (len(selected) != 1 or selected[0]['conclusion'] != 'success'
+                or selected[0]['head_sha'] != head or str(selected[0]['run_attempt']) != attempt
+                or not selected[0]['steps'] or any(step['conclusion'] != 'success' for step in selected[0]['steps'])):
+            raise RuntimeError(f'PR requires successful {name} on the exact head and attempt')
+    artifacts = [a for a in api(f'{path}/artifacts')['artifacts']
+                 if a['name'] == f'verified-release-{run_id}-{attempt}' and not a['expired']]
+    if (len(artifacts) != 1 or str(artifacts[0]['workflow_run']['id']) != run_id
+            or artifacts[0]['workflow_run']['head_sha'] != head):
+        raise RuntimeError('Missing or inconsistent PR artifact')
+    return {'runId': run_id, 'runAttempt': attempt, 'commit': head, 'mainCommit': commit,
+            'tree': tree, 'prNumber': pr['number'], 'artifactId': artifacts[0]['id'],
+            'artifactDigest': artifacts[0]['digest']}
+
+
+def download_evidence(candidate, directory):
+    # Only read the two expected JSON records. Never extract or execute the archive.
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run(['gh', 'api', f"repos/{REPOSITORY}/actions/artifacts/{candidate['artifactId']}/zip"],
+                       check=True, stdout=stream)
+        stream.seek(0)
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+        if candidate['artifactDigest'] != 'sha256:' + digest.hexdigest():
+            raise RuntimeError('PR artifact digest mismatch')
+        with zipfile.ZipFile(stream) as archive:
+            for name in ('manifest.json', 'result.json'):
+                path = 'container-release/' + name
+                if archive.namelist().count(path) != 1 or archive.getinfo(path).file_size > 1024 * 1024:
+                    raise RuntimeError('Malformed PR evidence archive')
+                (directory / name).write_bytes(archive.read(path))
+
+
+def validate_evidence(manifest, evidence, manifest_sha, candidate):
+    validate_test_evidence(manifest, evidence, manifest_sha, candidate['runId'], candidate['runAttempt'])
+    if (manifest['commit'] != candidate['commit']
+            or manifest['releaseId'] != f"v0.3.{candidate['prNumber']}"):
+        raise RuntimeError('Tested commit or release does not belong to the merged PR')
 
 
 def validate_promotion(published, tested, evidence, tested_sha, metadata):
@@ -148,19 +230,29 @@ def validate_promotion(published, tested, evidence, tested_sha, metadata):
 
 
 def publish(args):
+    main = main_identity(os.environ)
+    check_main(main)
+    event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
+    candidate = resolve_pr(main, event['before'], tree)
+    print(f"Promoting PR #{candidate['prNumber']} from run {candidate['runId']} "
+          f"attempt {candidate['runAttempt']} with tree {tree}")
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        download_evidence(candidate, directory)
+        publish_candidate(directory / 'manifest.json', directory / 'result.json', args.output, candidate)
+
+
+def publish_candidate(manifest_path, evidence_path, output, candidate):
     ops = ops_module()
-    manifest = ops.verify_manifest(args.manifest)
-    evidence = json.loads(args.evidence.read_text())
-    validate_evidence(manifest, evidence, sha(args.manifest), os.environ)
+    manifest = ops.verify_manifest(manifest_path)
+    evidence = json.loads(evidence_path.read_text())
+    validate_evidence(manifest, evidence, sha(manifest_path), candidate)
     verify_image_labels(manifest)
-    actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    if actual != manifest['commit'] or subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip():
-        raise RuntimeError('Publishing requires the clean tested checkout')
-    run(['git', 'fetch', 'origin', 'main'], cwd=ROOT)
-    run(['git', 'merge-base', '--is-ancestor', manifest['commit'], 'origin/main'], cwd=ROOT)
     tag = manifest['releaseId']
     public_repository()
-    if api('repos/' + REPOSITORY + '/releases/tags/' + tag, missing=True) is not None:
+    if (api('repos/' + REPOSITORY + '/releases/tags/' + tag, missing=True) is not None
+            or api('repos/' + REPOSITORY + '/git/ref/tags/' + tag, missing=True) is not None):
         raise RuntimeError('Release already exists; never replace a published release automatically')
     for name in manifest['images']:
         package = package_private(name, missing=True)
@@ -170,11 +262,12 @@ def publish(args):
             if any(tag in version.get('metadata', {}).get('container', {}).get('tags', [])
                    for page in versions for version in page):
                 raise RuntimeError('Immutable package tag already exists: ' + name + ':' + tag)
-    output = args.output.resolve()
+    output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     published = {**manifest, 'images': {}, 'transport': 'ghcr-digest',
-                 'githubRun': f'https://github.com/{REPOSITORY}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
-                 'testedManifestSha256': sha(args.manifest)}
+                 'githubRun': f'https://github.com/{REPOSITORY}/actions/runs/{candidate["runId"]}',
+                 'mainCommit': candidate['mainCommit'], 'tree': candidate['tree'],
+                 'testedManifestSha256': sha(manifest_path)}
     with registry_login() as docker_env:
         for name, info in manifest['images'].items():
             ref = REGISTRY + name + ':' + tag
@@ -195,23 +288,25 @@ def publish(args):
                                       for name in ('postgres', 'mailpit')}
     write_json(output / 'manifest.json', published)
     ops.verify_manifest(output / 'manifest.json')
-    shutil.copy2(args.evidence, output / 'container-test.json')
-    shutil.copy2(args.manifest, output / 'tested-manifest.json')
+    shutil.copy2(evidence_path, output / 'container-test.json')
+    shutil.copy2(manifest_path, output / 'tested-manifest.json')
     source = output / 'source.tar.gz'
-    run(['git', 'archive', '--format=tar.gz', '--output', source, manifest['commit']], cwd=ROOT)
-    metadata = {'formatVersion': 1, 'repository': REPOSITORY, 'releaseId': tag,
-                'commit': manifest['commit'], 'workflow': published['githubRun'],
-                'runId': os.environ['GITHUB_RUN_ID'], 'runAttempt': os.environ['GITHUB_RUN_ATTEMPT'],
+    run(['git', 'archive', '--format=tar.gz', '--output', source, candidate['mainCommit']], cwd=ROOT)
+    metadata = {**candidate, 'formatVersion': 2, 'repository': REPOSITORY, 'releaseId': tag,
+                'workflow': published['githubRun'], 'publishRunId': os.environ['GITHUB_RUN_ID'],
                 'manifestSha256': sha(output / 'manifest.json'), 'sourceSha256': sha(source),
                 'verification': 'same tested image IDs pulled again through GHCR digest references'}
     write_json(output / 'build.json', metadata)
     assets = sorted(output.iterdir())
     (output / 'SHA256SUMS').write_text(''.join(f'{sha(path)}  {path.name}\n' for path in assets))
     notes = output / 'release-notes.md'
-    notes.write_text(f'Production delivery of `{manifest["commit"]}`.\n\n'
+    notes.write_text(f'Production delivery of main `{candidate["mainCommit"]}`, tested in #{candidate["prNumber"]} at `{manifest["commit"]}`.\n\n'
                      f'The three private GHCR images were built and tested on codex-lb, then published without rebuilding. '
                      f'Use `manifest.json` for immutable image digests and `SHA256SUMS` for release assets.\n\n'
                      f'[CI and browser verification]({published["githubRun"]}).\n')
+    check_main(candidate['mainCommit'])
+    run(['gh', 'api', '--method', 'POST', f'repos/{REPOSITORY}/git/refs',
+         '-f', 'ref=refs/tags/' + tag, '-f', 'sha=' + candidate['mainCommit']], stdout=subprocess.DEVNULL)
     run(['gh', 'release', 'create', tag, '--repo', REPOSITORY, '--verify-tag', '--draft',
          '--title', 'Campus Study Room ' + tag, '--notes-file', notes,
          *assets, output / 'SHA256SUMS'])
@@ -272,6 +367,8 @@ def verify_source(archive, destination):
 
 
 def deploy(args):
+    main = main_identity(os.environ)
+    check_main(main)
     public_repository()
     bundle = args.bundle.resolve()
     manifest = json.loads((bundle / 'manifest.json').read_text())
@@ -291,6 +388,12 @@ def deploy(args):
         if sha(bundle / name) != expected:
             raise RuntimeError('Release asset checksum mismatch: ' + name)
     metadata = json.loads((bundle / 'build.json').read_text())
+    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
+    if (metadata.get('mainCommit') != main or manifest.get('mainCommit') != main
+            or metadata.get('tree') != tree or manifest.get('tree') != tree
+            or metadata.get('publishRunId') != os.environ['GITHUB_RUN_ID']
+            or api(f"repos/{REPOSITORY}/git/commits/{manifest['commit']}")['tree']['sha'] != tree):
+        raise RuntimeError('Published release does not match this PR and main source tree')
     if (metadata.get('repository') != REPOSITORY or metadata.get('commit') != manifest['commit']
             or metadata.get('releaseId') != tag or metadata.get('manifestSha256') != sums['manifest.json']
             or metadata.get('sourceSha256') != sums['source.tar.gz']):
@@ -306,8 +409,8 @@ def deploy(args):
     release = api('repos/' + REPOSITORY + '/releases/tags/' + tag)
     if release.get('draft') or release.get('prerelease'):
         raise RuntimeError('Production requires a published stable release')
-    if api('repos/' + REPOSITORY + '/commits/' + tag).get('sha') != manifest['commit']:
-        raise RuntimeError('Release tag does not identify the manifest commit')
+    if api('repos/' + REPOSITORY + '/commits/' + tag).get('sha') != main:
+        raise RuntimeError('Release tag does not identify the merged commit')
     # Bind the local bundle to GitHub's uploaded asset digests; adjacent local
     # checksum files alone do not establish which release produced the bundle.
     assets = {asset['name']: asset.get('digest') for asset in release.get('assets', [])}
@@ -340,6 +443,7 @@ def deploy(args):
     if not (PRODUCTION_STATE / 'compose.env').exists():
         raise RuntimeError('Initialize and configure the production state before deployment')
     os.environ['STUDYROOM_STATE_DIR'] = str(PRODUCTION_STATE)
+    check_main(main)
     ops.deploy('prod', deployed_manifest,
                runtime_images={name.upper() + '_IMAGE': info['ref'] for name, info in manifest['runtimeImages'].items()})
     ops.verify_running_release('prod', manifest)
@@ -350,8 +454,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     publishing = commands.add_parser('publish')
-    publishing.add_argument('--manifest', type=Path, default=ROOT / 'output/container-release/manifest.json')
-    publishing.add_argument('--evidence', type=Path, default=ROOT / 'output/container-release/result.json')
     publishing.add_argument('--output', type=Path, default=ROOT / 'output/github-release')
     deploying = commands.add_parser('deploy')
     deploying.add_argument('bundle', type=Path)

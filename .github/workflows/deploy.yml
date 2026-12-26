@@ -1,0 +1,71 @@
+name: Deploy merged PR
+on:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: campus-study-room-codex-lb-production
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Monthlyaway/campus-study-room' && github.ref == 'refs/heads/main' &&
+      github.actor == 'Monthlyaway' && github.triggering_actor == 'Monthlyaway'
+    runs-on: [self-hosted, Linux, X64, campus-study-room]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: read
+      packages: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CI: 'true'
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted main checkout
+        run: python3 scripts/github-preflight.py
+      - name: Verify merged PR and publish its tested images
+        run: python3 scripts/github-release.py publish
+      - name: Upload release manifests and checksums
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: published-release-${{ github.run_id }}
+          path: output/github-release/
+          if-no-files-found: error
+          retention-days: 90
+  deploy:
+    needs: publish
+    runs-on: [self-hosted, Linux, X64, campus-study-room]
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://49.51.193.169
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CI: 'true'
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted main checkout
+        run: python3 scripts/github-preflight.py
+      - name: Download immutable published release
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: published-release-${{ github.run_id }}
+          path: output/github-release
+      - name: Deploy production from immutable release
+        run: python3 scripts/github-release.py deploy output/github-release

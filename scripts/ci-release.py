@@ -24,22 +24,25 @@ def actions_identity(env):
     if not re.fullmatch(r'[1-9][0-9]*', run) or not re.fullmatch(r'[1-9][0-9]*', attempt):
         raise RuntimeError('Missing immutable GitHub run identity')
     event = env.get('GITHUB_EVENT_NAME')
+    ref = env.get('GITHUB_REF', '')
     if event == 'pull_request':
         payload = json.loads(Path(env['GITHUB_EVENT_PATH']).read_text())['pull_request']
-        if payload['head']['repo']['full_name'] != REPOSITORY:
-            raise RuntimeError('Fork code must not execute on this trusted runner')
+        if (payload['head']['repo']['full_name'] != REPOSITORY
+                or not payload['head'].get('ref', '').startswith('ycy/')
+                or payload.get('base', {}).get('ref') != 'main'
+                or not re.fullmatch(r'refs/pull/[1-9][0-9]*/merge', ref)
+                or str(payload.get('number')) != ref.split('/')[2]):
+            raise RuntimeError('Unexpected PR for the dedicated runner')
         commit = payload['head']['sha']
-    elif event not in ('push', 'workflow_dispatch'):
-        raise RuntimeError('Unsupported GitHub Actions event')
+        # A rebase preserves the tested tree but changes the commit SHA.
+        # Stamp the final release name once, before building the three images.
+        release = f"v0.3.{payload['number']}"
+    elif event == 'workflow_dispatch' and ref.startswith('refs/heads/ycy/'):
+        release = f'ci-{run}-{attempt}-{commit[:12]}'
+    else:
+        raise RuntimeError('Only trusted PRs and branch diagnostics build candidates')
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise RuntimeError('Missing immutable GitHub commit identity')
-    ref = env.get('GITHUB_REF', '')
-    if ref.startswith('refs/tags/'):
-        release = ref.removeprefix('refs/tags/')
-        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', release):
-            raise RuntimeError('Release tag must be a semantic version')
-    else:
-        release = f'ci-{run}-{attempt}-{commit[:12]}'
     return run, attempt, commit, release
 
 

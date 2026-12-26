@@ -83,7 +83,7 @@ repair 的房间、人员 ID 是外部引用，不是读取 core 表的许可证
 | 任务可在重启后重新判断，旧邮件租约不能覆盖新结果 | [TaskExecutor](../../services/core-service/src/main/java/com/campus/studyroom/core/TaskExecutor.java)、[Notifications](../../services/core-service/src/main/java/com/campus/studyroom/core/Notifications.java) | [SharedPersistenceTest](../../services/core-service/src/test/java/com/campus/studyroom/core/SharedPersistenceTest.java)、[重启恢复证据](../evidence/core/restart-recovery-v4.md)：具体组合以证据正文为准 |
 | 应用回退保留新 schema，原会话仍可用 | SessionPrincipal、[发布控制器](../../scripts/studyroom.py) | [兼容演练](../../tests/integration/release_compatibility.py)、[发布证据](../evidence/release/README.md)：证明绑定具体镜像、迁移和数据库，不通用于未来发布 |
 
-本地默认完整门禁入口是 [`./scripts/check`](../../scripts/check)；`--unit-only` 的结果不能代表 PostgreSQL、真实 HTTP 或浏览器通过。独立 E2E、故障、兼容和性能检查见 [测试指南](../development/testing.md)。[GitHub Actions](../../.github/workflows/ci.yml) 的 `verify` 串行执行完整检查及三镜像/真实浏览器测试，版本 tag 按 `verify → publish → deploy` 发布并推广同一镜像组合，deploy 是绑定 production environment 的独立可重跑作业；单独一个编译步骤成功不表示交付门禁通过。
+本地默认完整门禁入口是 [`./scripts/check`](../../scripts/check)；`--unit-only` 的结果不能代表 PostgreSQL、真实 HTTP 或浏览器通过。独立 E2E、故障、兼容和性能检查见 [测试指南](../development/testing.md)。[GitHub Actions](../../.github/workflows/ci.yml) 的 `verify` 串行执行完整检查及三镜像/真实浏览器测试，合并到 main 后由[部署工作流](../../.github/workflows/deploy.yml)核对源码树并按 `publish → deploy` 推广同一镜像组合，deploy 是绑定 production environment 的独立可重跑作业；单独一个编译步骤成功不表示交付门禁通过。
 
 OpenAPI 模式检查证明格式与合同相符，不能替代授权、并发和业务组合测试。[历史性能结果](../evidence/performance.md) 保留其原版本、硬件及限制，不能改标成当前版本的新跑成绩。现存请求 DTO 迁移范围等代码限制见 [核心模块参考](../modules/core.md)；P1 未启动，当前生产/资源/授权边界见 [交付 ADR](../adr/0004-github-codex-lb-production.md)。
 
