@@ -1,5 +1,7 @@
 # 演示账号与样例数据
 
+启用[课程专用模式](../operations/classroom.md)后，请在获准的浏览器内选择人物并使用私下约定的课程密码。下方历史账号资料不适用于新轮次。
+
 [开发导航](README.md) · [用户手册](../user-guide/README.md) · [当前实例](../operations/current-instance.md)
 
 课程演示使用下面的公网入口和课程账号。开发测试账号在本页后半部分，两套环境不能混用。

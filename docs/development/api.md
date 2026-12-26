@@ -1,5 +1,7 @@
 # 调用与修改 API
 
+课程接口见 [core.yaml](../../contracts/openapi/core.yaml) 的 Auth 分组。先读 GET /api/v1/auth/course。登录、换人、新轮后重取 CSRF。切换要求当前轮次，推进需要起止时间。预览使用 POST /api/v1/users/{id}/role-preview，单教室统计越权返回 403。
+
 这页面向后端开发者和前端联调人员。接口字段和状态码以 [OpenAPI](../../contracts/openapi/README.md)为准；先完成[本机启动](local-setup.md)，账号与密码来源见[演示账号](demo-accounts.md)。
 
 ## 地址与响应格式

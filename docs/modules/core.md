@@ -1,5 +1,7 @@
 # Core：预约、审批与资源裁决
 
+当前轮的时间、身份和资源事务在 core 中管理。调时与到期任务一起提交。单一教室统计越界返回 403。 见[课堂决策](../adr/0006-classroom.md)。
+
 这页用于修改 D/M1/M2 实现和检查并发边界；首次开发先读[后端指南](../development/backend.md)，联调见[API 指南](../development/api.md)。core 同时提供身份和管理能力，相关规则分见[账号与授权](administration.md)、[公共机制](shared-services.md)。需求关联：REQ-D-01 至 D-07、REQ-M1、REQ-M2、REQ-X-01 至 X-04。
 
 ## 职责与代码入口
