@@ -1,5 +1,7 @@
 # 前端模块参考
 
+学生首页提供预约、整室和报修入口。切换后重新认证目标人员、刷新页面并按记录编号重读操作。界面不生成业务状态。 见[课堂决策](../adr/0006-classroom.md)。
+
 [模块索引](README.md) · [前端开发指南](../development/frontend.md) · [用户手册](../user-guide/README.md)
 
 `apps/web/` 实现「栖学 · 校园自习室」，采用 React 19、Umi 4、TypeScript 5、Ant Design 6。精确依赖以 [package.json](../../apps/web/package.json) 和 [pnpm-lock.yaml](../../apps/web/pnpm-lock.yaml) 为准；运行时使用 Node 24（项目基线为 24.22.1），根目录 `scripts/web` 固定 pnpm 10.34.7。静态产物由 Nginx 提供，不依赖外网字体或图片。

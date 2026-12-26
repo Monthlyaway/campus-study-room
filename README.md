@@ -1,5 +1,7 @@
 # 栖学 · 校园自习室
 
+课程展示请打开[五分钟演示提纲](docs/user-guide/classroom.md)。首次使用需[授权浏览器](docs/operations/classroom.md)。
+
 预约自习座位、申请整间教室、处理设施报修的一套校园资源系统。学生可在手机上完成预约和签到，工作人员使用同一套系统审批、派单与管理空间。
 
 **课程验收先查看[登录账号与初始密码](docs/development/demo-accounts.md#公网课程验收账号)。已有账号从[用户手册](docs/user-guide/README.md)开始。** 手册先介绍常见工作流，再逐页说明按钮、状态和遇到问题时的处理办法。

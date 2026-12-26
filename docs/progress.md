@@ -1,5 +1,7 @@
 # 当前进度与交付状态
 
+2026-12-26 的课程版正在验证。入口、业务服务和权限重构的实测范围见[当前记录](evidence/classroom.md)。下方为既有版本记录。
+
 [文档首页](README.md) · [39项P0追踪](requirements-traceability.md) · [验收证据](evidence/README.md)
 
 当前最新状态：仓库已公开，main 的 General 分支保护已启用；本次 `ci-gate` 与文档修改仍须通过对应 PR Actions，不提前记为通过。详见本页末尾与 [ADR 0005](adr/0005-public-repository-protection.md)。

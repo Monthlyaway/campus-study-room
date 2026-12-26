@@ -1,5 +1,7 @@
 # 当前实例接手卡
 
+本实例采用[专用课堂授权和轮次](classroom.md)时，登录与恢复方式见该指南。旧版本记录只描述当时的环境。
+
 [运维导航](README.md) · [巡检与排障](runbook.md) · [演示账号](../development/demo-accounts.md)
 
 <a id="codex-lb-部署准备快照"></a>

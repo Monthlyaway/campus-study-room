@@ -1,5 +1,7 @@
 # P0 需求、实现与验收追踪
 
+本次扩展见[课堂设计决策](adr/0006-classroom.md)和[定点实测](evidence/classroom.md)。原交付状态保留。
+
 [当前进度](progress.md) · [证据索引](evidence/README.md) · [规格导读](reference/README.md)
 
 快速查找：[公共层](#d-公共层)、[M1](#m1-自习座位预约)、[M2](#m2-整室申请)、[M3](#m3-报修与验收)、[跨模块](#跨模块一致性)、[工程交付](#工程交付)。本表面向验收；使用系统请读[用户手册](user-guide/README.md)。
