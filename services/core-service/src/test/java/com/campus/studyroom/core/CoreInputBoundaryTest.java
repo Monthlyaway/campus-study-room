@@ -659,17 +659,11 @@ class CoreInputBoundaryTest {
                     .good("GET", "/notification-deliveries?roomId=" + other, null, 200)
                     .get("total"))
             .longValue());
-    assertEquals(
-        0,
-        ((Number)
-                manager
-                    .good(
-                        "GET",
-                        "/statistics/usage?fromDate=2031-01-01&toDate=2031-01-01&roomId=" + other,
-                        null,
-                        200)
-                    .get("reservationCount"))
-            .longValue());
+    expect(
+        manager.call(
+            "GET", "/statistics/usage?fromDate=2031-01-01&toDate=2031-01-01&roomId=" + other,
+            null, null),
+        403, "FORBIDDEN");
     assertEquals(roomBefore, db.need("select * from core.room where id=?1", other));
     assertEquals(seatBefore, db.need("select * from core.seat where id=?1", otherSeat));
     assertEquals(note, db.need("select * from core.notification where id=?1", id(note)));

@@ -797,15 +797,79 @@ class CoreAcceptanceMatrixTest {
     assertEquals(3, ((Number) result.get("checkinNumerator")).intValue());
     assertEquals(.75, ((Number) result.get("checkinRate")).doubleValue(), .00001);
     assertEquals(7.5, ((Number) result.get("reservedSeatHours")).doubleValue(), .00001);
-    for (String query :
+    var zero = api.good("GET", "/statistics/usage?fromDate=2031-01-04&toDate=2031-01-04", null, 200);
+    assertEquals(0, ((Number) zero.get("reservationCount")).intValue());
+    assertNull(zero.get("checkinRate"));
+    assertEquals(0.0, ((Number) zero.get("reservedSeatHours")).doubleValue());
+    expect(
+        api.call("GET", "/statistics/usage?fromDate=2031-01-02&toDate=2031-01-02&roomId=" + outside,
+            null, null),
+        403, "FORBIDDEN");
+  }
+
+  @Test
+  void previewAndAtomicGrantsUseOneBindingAndInvalidateSessions() throws Exception {
+    var manager = seededApi("admin");
+    var original = student();
+    UUID other = newRoom(null);
+    String inspect = "/users/" + user + "/role-preview";
+    String stats = "/statistics/usage?fromDate=2031-01-02&toDate=2031-01-02&roomId=";
+    String code = "OBS_" + UUID.randomUUID();
+    var account = accounts.findById(user).orElseThrow();
+    var permission = List.of("statistics:read");
+    var scope = List.of(Map.of("scopeType", "ROOM", "roomId", room));
+    var requestedRooms = List.of(room, other);
+    var draft = Map.of(
+        "expectedVersion", account.version, "roomIds", requestedRooms,
+        "permissionCodes", permission, "scopes", scope);
+    expect(original.call("POST", inspect, draft, null), 403, "FORBIDDEN");
+    var before = manager.good("POST", inspect, draft, 200);
+    assertEquals(
         List.of(
-            "fromDate=2031-01-04&toDate=2031-01-04",
-            "fromDate=2031-01-02&toDate=2031-01-02&roomId=" + outside)) {
-      var zero = api.good("GET", "/statistics/usage?" + query, null, 200);
-      assertEquals(0, ((Number) zero.get("reservationCount")).intValue());
-      assertNull(zero.get("checkinRate"));
-      assertEquals(0.0, ((Number) zero.get("reservedSeatHours")).doubleValue());
-    }
+            Map.of("roomId", room.toString(), "permissionCodes", permission),
+            Map.of("roomId", other.toString(), "permissionCodes", List.of())),
+        before.get("rooms"));
+    // A permission on a different binding must not borrow the observer's classroom.
+    var split = manager.good("POST", inspect,
+        Map.of("expectedVersion", account.version, "roomIds", List.of(room), "bindings", List.of(
+            binding("OPERATOR", Map.of("scopeType", "ROOM", "roomId", other)),
+            binding("ROOM_ADMIN", Map.of("scopeType", "ROOM", "roomId", room)))), 200);
+    var check = map(((List<?>) split.get("rooms")).getFirst());
+    assertTrue(((List<?>) check.get("permissionCodes")).contains("room:manage"));
+    assertFalse(((List<?>) check.get("permissionCodes")).contains("statistics:read"));
+    assertEquals(account.authVersion, accounts.findById(user).orElseThrow().authVersion);
+    expect(original.call("GET", stats + room, null, null), 403, "FORBIDDEN");
+
+    Map<String, Object> create = new LinkedHashMap<>();
+    create.put("code", code);
+    create.put("name", "统计观察员");
+    create.put("permissionCodes", permission);
+    create.put("assignment", Map.of(
+        "userId", user, "expectedVersion", account.version + 1, "scopes", scope));
+    expect(manager.call("POST", "/roles", create, null), 409, "VERSION_CONFLICT");
+    assertEquals(0, db.count("select count(*) from core.role where code=?1", code));
+    create.put("assignment", Map.of(
+        "userId", user, "expectedVersion", account.version, "scopes", scope));
+    var role = manager.good("POST", "/roles", create, 201);
+    assertEquals(401, original.call("GET", "/auth/me", null, null).status());
+    var updated = accounts.findById(user).orElseThrow();
+    assertEquals(account.authVersion + 1, updated.authVersion);
+    var actual = manager.good("POST", inspect,
+        Map.of("expectedVersion", updated.version, "roomIds", requestedRooms), 200);
+    assertEquals(before, actual);
+    var observer = student();
+    var permissions = (List<?>) observer.good("GET", "/auth/me", null, 200).get("permissions");
+    assertTrue(permissions.containsAll(List.of("statistics:read", "seat:search")));
+    observer.good("GET", stats + room, null, 200);
+    expect(observer.call("GET", stats + other, null, null), 403, "FORBIDDEN");
+    expect(manager.call("PUT", "/roles/" + id(role) + "/permissions",
+        Map.of("expectedVersion", version(role), "permissionCodes", List.of(), "expectedMemberCount", 0),
+        null), 409, "VERSION_CONFLICT");
+    manager.good("PUT", "/users/" + user + "/role-bindings",
+        Map.of("expectedVersion", updated.version,
+            "bindings", List.of(binding("STUDENT", Map.of("scopeType", "SELF")))), 200);
+    assertEquals(401, observer.call("GET", stats + room, null, null).status());
+    expect(student().call("GET", stats + room, null, null), 403, "FORBIDDEN");
   }
 
   @Test

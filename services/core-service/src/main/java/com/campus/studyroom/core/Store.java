@@ -82,6 +82,7 @@ public class Store {
     Map<String, Object> r = new LinkedHashMap<>();
     m.forEach(
         (k, v) -> {
+          if ("round_id".equals(k)) return; // Storage partition, never part of a business DTO.
           StringBuilder s = new StringBuilder();
           boolean upper = false;
           for (char c : k.toCharArray()) {

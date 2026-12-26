@@ -149,7 +149,7 @@ export async function getApiV1RoleScopeRooms(
   });
 }
 
-/** Administration GET /api/v1/roles Returns the first 100 enabled roles ordered by code; page and size are not accepted as filters. GET /api/v1/roles */
+/** Administration GET /api/v1/roles Returns the enabled role directory with member counts, ordered by code, as a single page. GET /api/v1/roles */
 export async function getApiV1Roles(options?: { [key: string]: any }) {
   return request<CoreAPI.RoleWithPermissionsPage>("/api/v1/roles", {
     method: "GET",
@@ -210,7 +210,7 @@ export async function putApiV1RolesIdPermissions(
   });
 }
 
-/** Administration GET /api/v1/statistics/usage Inclusive local date range in Asia/Shanghai, up to 31 days. Scope restrictions apply before aggregation. No individual ranking. GET /api/v1/statistics/usage */
+/** Administration GET /api/v1/statistics/usage Aggregates only rooms authorized for statistics. Specifying a room outside that scope returns 403. GET /api/v1/statistics/usage */
 export async function getApiV1StatisticsUsage(
   // 叠加生成的Param类型 (非body参数swagger默认没有生成对象)
   params: CoreAPI.getApiV1StatisticsUsageParams,
@@ -343,4 +343,23 @@ export async function putApiV1UsersIdRoleBindings(
       ...(options || {}),
     }
   );
+}
+
+/** Check current or prospective grants for a user Read-only evaluation. Requires user:manage and role:manage. Does not change sessions or grants. POST /api/v1/users/${param0}/role-preview */
+export async function postApiV1UsersIdRolePreview(
+  // 叠加生成的Param类型 (非body参数swagger默认没有生成对象)
+  params: CoreAPI.postApiV1UsersIdRolePreviewParams,
+  body: CoreAPI.RolePreviewCommand,
+  options?: { [key: string]: any }
+) {
+  const { id: param0, ...queryParams } = params;
+  return request<CoreAPI.RolePreview>(`/api/v1/users/${param0}/role-preview`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    params: { ...queryParams },
+    data: body,
+    ...(options || {}),
+  });
 }

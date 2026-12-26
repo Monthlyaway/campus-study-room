@@ -20,10 +20,14 @@ class RepairWorker {
     RepairWorker(RepairService service,@Value("${studyroom.jobs-paused:false}")boolean paused,@Value("${studyroom.control-dir:/app/control}")String controlDir){this.service=service;this.paused=paused;this.pauseFile=java.nio.file.Path.of(controlDir,"jobs-paused");}
     boolean isPaused(){return paused||java.nio.file.Files.exists(pauseFile);}
     int activeCount(){return active.get();}
+    @Scheduled(fixedDelay = 1500, initialDelay = 3000)
+    public void classroomDeliveries() {
+        if (service.clock instanceof com.campus.studyroom.security.BusinessClock c && c.inRound()) scan();
+    }
     @Scheduled(fixedDelayString="${studyroom.scan-interval-ms:30000}",initialDelayString="${studyroom.scan-initial-delay-ms:1000}")
     public void scan(){
         active.incrementAndGet();
-        try {
+        try (var held = com.campus.studyroom.security.BusinessClock.hold(service.clock)) {
             if(isPaused())return;
             for(UUID id:service.deadlines.due(service.now(),PageRequest.of(0,100))){if(isPaused())break;try{runDeadline(id);}catch(Exception ex){log.error("event=repair_deadline_failure taskId={} errorCode={}",id,errorCode(ex));}}
             for(UUID id:service.outbox.due(service.now(),PageRequest.of(0,100))){if(isPaused())break;try{deliver(id);}catch(Exception ex){log.error("event=repair_delivery_failure commandId={} errorCode={}",id,errorCode(ex));}}
@@ -33,8 +37,8 @@ class RepairWorker {
     void deliver(UUID id){
         Delivery delivery=service.tx.execute(status->{
             OutboxCommand c=service.outbox.lock(id).orElse(null);Instant now=service.now();
-            if(c==null||c.status.equals("DONE")||(c.status.equals("LEASED")&&c.leaseUntil!=null&&c.leaseUntil.isAfter(now))||c.nextAttemptAt.isAfter(now))return null;
-            c.status="LEASED";c.leaseOwner=instanceId;c.leaseUntil=now.plusSeconds(120);c.lastAttemptAt=now;c.updatedAt=now;
+            if(c==null||c.status.equals("DONE")||(c.status.equals("LEASED")&&c.leaseUntil!=null&&c.leaseUntil.isAfter(com.campus.studyroom.security.BusinessClock.wall(service.clock)))||c.nextAttemptAt.isAfter(now))return null;
+            c.status="LEASED";c.leaseOwner=instanceId;c.leaseUntil=com.campus.studyroom.security.BusinessClock.wall(service.clock).plusSeconds(120);c.lastAttemptAt=now;c.updatedAt=now;
             return new Delivery(c.commandId,c.orderId,c.commandType,c.payloadJson,c.requestId,instanceId);
         });
         if(delivery==null)return;

@@ -2,6 +2,7 @@ package com.campus.studyroom.core;
 
 import com.campus.studyroom.api.ApiException;
 import com.campus.studyroom.core.persistence.*;
+import com.campus.studyroom.security.BusinessClock;
 import java.time.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
@@ -22,17 +23,17 @@ public class RateLimits {
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void checkLogin(String key) {
     var r = bucket(key);
-    if (r.blockedUntil != null && r.blockedUntil.isAfter(clock.instant())) throw limited();
+    if (r.blockedUntil != null && r.blockedUntil.isAfter(BusinessClock.wall(clock))) throw limited();
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void loginFailure(String key) {
     var r = bucket(key);
     var times = times(r, 300);
-    times.add(clock.instant().toString());
+    times.add(BusinessClock.wall(clock).toString());
     if (times.size() > 5) times = new ArrayList<>(times.subList(times.size() - 5, times.size()));
     r.recentAttempts = times;
-    r.blockedUntil = times.size() >= 5 ? clock.instant().plusSeconds(300) : null;
+    r.blockedUntil = times.size() >= 5 ? BusinessClock.wall(clock).plusSeconds(300) : null;
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -40,7 +41,7 @@ public class RateLimits {
     var r = bucket("checkin:" + user);
     var times = times(r, 60);
     if (times.size() >= 5) throw limited();
-    times.add(clock.instant().toString());
+    times.add(BusinessClock.wall(clock).toString());
     r.recentAttempts = times;
   }
 
@@ -66,7 +67,7 @@ public class RateLimits {
   List<String> times(RateLimitEntity r, int seconds) {
     var result = new ArrayList<String>();
     for (String t : r.recentAttempts)
-      if (Instant.parse(t).isAfter(clock.instant().minusSeconds(seconds))) result.add(t);
+      if (Instant.parse(t).isAfter(BusinessClock.wall(clock).minusSeconds(seconds))) result.add(t);
     return result;
   }
 

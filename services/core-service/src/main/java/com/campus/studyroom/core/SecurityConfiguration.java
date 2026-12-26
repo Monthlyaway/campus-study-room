@@ -28,7 +28,7 @@ public class SecurityConfiguration {
   PasswordEncoder passwordEncoder() {
     var e = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12);
     return new org.springframework.security.crypto.password.DelegatingPasswordEncoder(
-        "bcrypt", Map.of("bcrypt", e));
+        "bcrypt", Map.of("bcrypt", e, "course", e));
   }
 
   @Bean
@@ -89,7 +89,12 @@ public class SecurityConfiguration {
 
   @Bean
   @Order(2)
-  SecurityFilterChain web(HttpSecurity http, AccessService access, SecurityContextRepository repo)
+  SecurityFilterChain web(
+      HttpSecurity http,
+      AccessService access,
+      SecurityContextRepository repo,
+      CourseState course,
+      CourseDevices devices)
       throws Exception {
     var csrf = new HttpSessionCsrfTokenRepository();
     csrf.setHeaderName("X-CSRF-TOKEN");
@@ -99,6 +104,8 @@ public class SecurityConfiguration {
                 a.requestMatchers(
                         "/api/v1/auth/csrf",
                         "/api/v1/auth/login",
+                        "/api/v1/auth/course",
+                        "/api/v1/auth/device",
                         "/api/v1/version",
                         "/actuator/health/**",
                         "/actuator/jobs")
@@ -124,9 +131,15 @@ public class SecurityConfiguration {
                 }
                 if (a != null
                     && a.getPrincipal() instanceof SessionPrincipal p
-                    && !access.valid(p)) {
+                    && (!access.valid(p) || !currentDevice(req, course, devices))) {
                   SecurityContextHolder.clearContext();
                   if (req.getSession(false) != null) req.getSession(false).invalidate();
+                  // Bootstrap must still work when opening a tab after revocation or a new round.
+                  if ("GET".equals(req.getMethod())
+                      && Set.of("/api/v1/auth/course", "/api/v1/auth/csrf").contains(req.getRequestURI())) {
+                    chain.doFilter(req, res);
+                    return;
+                  }
                   writeError(res, 401, "SESSION_EXPIRED", "登录状态已变化，请重新登录");
                   return;
                 }
@@ -135,6 +148,12 @@ public class SecurityConfiguration {
             },
             AuthorizationFilter.class)
         .build();
+  }
+
+  static boolean currentDevice(HttpServletRequest req, CourseState course, CourseDevices devices) {
+    if (course.enabled()) return devices.bound(req, course.round());
+    var session = req.getSession(false);
+    return session == null || session.getAttribute(CourseDevices.DEVICE) == null;
   }
 
   static void writeError(HttpServletResponse r, int status, String code, String message)

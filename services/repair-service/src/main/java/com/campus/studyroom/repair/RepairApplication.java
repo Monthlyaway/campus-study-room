@@ -19,7 +19,12 @@ public class RepairApplication {
   }
 
   @Bean
-  Clock clock() {
-    return Clock.systemUTC();
+  com.campus.studyroom.security.BusinessContextFilter businessContext(Clock clock) {
+    return new com.campus.studyroom.security.BusinessContextFilter(clock);
+  }
+
+  @Bean
+  Clock clock(javax.sql.DataSource source) {
+    return new com.campus.studyroom.security.BusinessClock(source, java.time.ZoneOffset.UTC);
   }
 }
